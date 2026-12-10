@@ -175,6 +175,68 @@
     return rows;
   }
 
+  // ---------------------------------------------------------------- playback positions
+  // Remembered per browser in localStorage, keyed by served folder + path +
+  // size + mtime, so a replaced file starts from the beginning again.
+
+  const POS_KEY = 'fs.positions';
+  const POS_MAX = 300;
+  const posKey = (entry) => `${state.data?.root?.name || ''}|${entry.path}|${entry.size}|${Math.floor(entry.mtime || 0)}`;
+
+  function readPositions() {
+    try { return JSON.parse(localStorage.getItem(POS_KEY)) || {}; } catch { return {}; }
+  }
+
+  function getPosition(entry) {
+    return readPositions()[posKey(entry)] || null;
+  }
+
+  function savePosition(entry, time, duration) {
+    const all = readPositions();
+    const key = posKey(entry);
+    // nothing worth resuming, or (nearly) finished: forget it
+    if (!duration || time < 5 || time > duration - 8 || time / duration > 0.97) delete all[key];
+    else all[key] = { t: Math.floor(time), d: Math.floor(duration), at: Date.now() };
+    const keys = Object.keys(all);
+    if (keys.length > POS_MAX) {
+      keys.sort((a, b) => all[a].at - all[b].at).slice(0, keys.length - POS_MAX).forEach((k) => delete all[k]);
+    }
+    try { localStorage.setItem(POS_KEY, JSON.stringify(all)); } catch { /* storage full or blocked */ }
+  }
+
+  function clearPosition(entry) {
+    const all = readPositions();
+    delete all[posKey(entry)];
+    try { localStorage.setItem(POS_KEY, JSON.stringify(all)); } catch { /* ignore */ }
+  }
+
+  // Wire a <video>/<audio> in the viewer: resume, then keep saving.
+  function trackPlayback(media, entry) {
+    const saved = getPosition(entry);
+    let last = 0;
+    const save = () => {
+      if (!Number.isFinite(media.duration)) return;
+      savePosition(entry, media.currentTime, media.duration);
+    };
+    if (saved) {
+      media.addEventListener('loadedmetadata', () => {
+        if (saved.t < media.duration - 8) media.currentTime = saved.t;
+      }, { once: true });
+      const tools = $('.lb-tools', el.lb);
+      if (tools) {
+        tools.insertAdjacentHTML('afterbegin', `<button class="act lb-orig" data-lb="restart" title="Play from the beginning">Resumed at ${fmtDuration(saved.t)} · Start over</button>`);
+      }
+    }
+    media.addEventListener('timeupdate', () => {
+      const now = Date.now();
+      if (now - last > 2000) { last = now; save(); }
+    });
+    media.addEventListener('pause', save);
+    media.addEventListener('seeked', save);
+    media.addEventListener('ended', () => clearPosition(entry));
+    state.lb.saveMedia = save;
+  }
+
   // ---------------------------------------------------------------- meta
 
   const metaCache = new Map();
@@ -411,6 +473,7 @@
         ${hasThumb ? '' : `<img class="sys" src="/_api/icon?kind=${kind}" alt="" onerror="this.remove()">`}
         <span class="kind-badge">${esc(badgeLabel(entry))}</span>
         ${metaTag}
+        ${watchBar(entry)}
         <div class="actions">${actions(entry)}</div>
       </div>
       <div class="cname" title="${esc(entry.name)}">${esc(entry.name)}</div>
@@ -420,6 +483,24 @@
         <span title="${esc(fmtDateFull(entry.mtime))}">${fmtDate(entry.mtime)}</span>
       </div>
     </a>`;
+  }
+
+  function watchBar(entry) {
+    if (entry.dir || (entry.kind !== 'video' && entry.kind !== 'audio')) return '';
+    const pos = getPosition(entry);
+    if (!pos || !pos.d) return '';
+    const pct = Math.min(100, Math.max(2, (pos.t / pos.d) * 100));
+    return `<span class="watch-bar" title="Stopped at ${fmtDuration(pos.t)}"><span style="width:${pct.toFixed(1)}%"></span></span>`;
+  }
+
+  function refreshWatchBars(entries) {
+    const paths = new Set(entries.map((e) => e.path));
+    for (const cardEl of $$('.card[data-idx]', el.content)) {
+      const entry = state.list[Number(cardEl.dataset.idx)];
+      if (!entry || !paths.has(entry.path)) continue;
+      cardEl.querySelector('.watch-bar')?.remove();
+      cardEl.querySelector('.thumb')?.insertAdjacentHTML('beforeend', watchBar(entry));
+    }
   }
 
   function row(entry, index) {
@@ -663,7 +744,10 @@
 
   function closeLightbox() {
     if (!state.lb) return;
+    state.lb.saveMedia?.();
+    const played = state.lb.list.filter((e) => e.kind === 'video' || e.kind === 'audio');
     state.lb = null;
+    refreshWatchBars(played);
     el.lb.hidden = true;
     el.lb.innerHTML = '';
     el.lb.classList.remove('info-open');
@@ -686,6 +770,8 @@
     if (!state.lb) return;
     const next = state.lb.index + delta;
     if (next < 0 || next >= state.lb.list.length) return;
+    state.lb.saveMedia?.();
+    state.lb.saveMedia = null;
     state.lb.index = next;
     renderLightbox();
   }
@@ -751,6 +837,9 @@
     el.lb.classList.toggle('info-open', Boolean(state.lb.info));
 
     fillInfo(entry);
+
+    const player = $('.lb-video, .lb-audio audio', el.lb);
+    if (player) trackPlayback(player, entry);
 
     if ((kind === 'text' || kind === 'code') && !isHtml(entry)) {
       const pre = el.lb.querySelector('.lb-text');
@@ -1218,6 +1307,15 @@
       if (event.target.closest('[data-lb="info"]')) return toggleInfo();
       if (event.target.closest('[data-lb="prev"]')) return lbNav(-1);
       if (event.target.closest('[data-lb="next"]')) return lbNav(1);
+      const restart = event.target.closest('[data-lb="restart"]');
+      if (restart) {
+        const player = $('.lb-video, .lb-audio audio', el.lb);
+        const entry = state.lb?.list[state.lb.index];
+        if (player) { player.currentTime = 0; player.play?.().catch(() => {}); }
+        if (entry) clearPosition(entry);
+        restart.remove();
+        return;
+      }
       const orig = event.target.closest('[data-lb="orig"]');
       if (orig) {
         const img = $('.lb-img', el.lb);

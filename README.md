@@ -96,6 +96,9 @@ The Back button closes the viewer or panel instead of leaving the page.
 - **Big folders stay fast.** The first 150 entries arrive in milliseconds, the
   rest stream in behind them, and the page renders in chunks as you scroll
   (tested with 5,000 files).
+- **Picks up where you left off.** Videos and audio resume from the last
+  position (saved per browser), cards show a progress bar for anything half
+  watched, and the viewer offers *Start over*.
 - **Search** filters the current folder as you type; press `Enter` to search
   every subfolder.
 - **Stop from the page.** Click the power button to shut the server down (with a

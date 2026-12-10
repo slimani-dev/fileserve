@@ -495,6 +495,18 @@ a.crumb:hover { background: var(--panel-3); color: var(--text); }
   pointer-events: none;
 }
 .thumb.has-thumb .sys { display: none; }
+/* how far a video/audio file was played (remembered per browser) */
+.watch-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 3;
+  height: 4px;
+  background: rgba(0, 0, 0, .45);
+  pointer-events: none;
+}
+.watch-bar span { display: block; height: 100%; background: linear-gradient(90deg, #ff5f6d, #ff8a5c); }
 /* placeholder glyph must not show through transparent thumbnails */
 .thumb .glyph { transition: opacity .2s ease; }
 .thumb.thumb-loaded .glyph { opacity: 0; visibility: hidden; }
