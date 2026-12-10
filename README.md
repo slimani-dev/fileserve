@@ -118,6 +118,7 @@ fileserve [directory] [options]
     --no-thumbs     disable thumbnail generation
     --cors          send Access-Control-Allow-* headers
     --index         serve index.html when a folder has one
+-x, --close-terminal  when stopped from the web UI, clear and close this terminal
 -v, --verbose       log page and file requests
 -vv                 log every request (API, thumbnails, assets too)
 -V, --version       print version
@@ -125,6 +126,11 @@ fileserve [directory] [options]
 ```
 
 The terminal stays quiet by default; stops and wipes are always printed.
+
+With `-x`, pressing the power button in the page also clears the terminal
+(scrollback included) and closes it, by ending the shell that owns it; most
+terminal apps close the window or tab when that happens. Inside tmux or screen
+that closes the pane. `Ctrl+C` keeps the terminal open.
 
 ## Keyboard
 

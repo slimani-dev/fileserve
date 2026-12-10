@@ -2,7 +2,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { createApp } from '../lib/server.js';
@@ -37,6 +37,7 @@ ${c.bold('OPTIONS')}
       --no-thumbs     disable thumbnail generation
       --cors          send Access-Control-Allow-* headers
       --index         serve index.html when a folder has one
+  -x, --close-terminal  when stopped from the web UI, clear and close this terminal
   -v, --verbose       log page and file requests
   -vv                 log every request (API, thumbnails, assets too)
   -V, --version       print version
@@ -75,6 +76,7 @@ function parseArgs(argv) {
     thumbs: true,
     cors: false,
     index: false,
+    closeTerminal: false,
     verbose: 0,
   };
   let dir = null;
@@ -130,6 +132,10 @@ function parseArgs(argv) {
         break;
       case '--cors':
         opts.cors = true;
+        break;
+      case '-x':
+      case '--close-terminal':
+        opts.closeTerminal = true;
         break;
       case '--index':
         opts.index = true;
@@ -200,6 +206,42 @@ function lanAddresses(host) {
   return [host, ...all.filter((ip) => ip !== host)];
 }
 
+// The shell that owns this terminal: walk up the parent chain while the parent
+// is still attached to our tty. Ending it makes the terminal app close the
+// window/tab. Returns null when there is no terminal (service, pipe, CI).
+function terminalShell() {
+  if (!process.stdin.isTTY || !process.stdout.isTTY || process.platform === 'win32') return null;
+  const info = (pid) => {
+    try {
+      const out = execFileSync('ps', ['-o', 'ppid=,tty=', '-p', String(pid)], { encoding: 'utf8' }).trim();
+      const [ppid, tty] = out.split(/\s+/);
+      return { ppid: Number(ppid), tty };
+    } catch { return null; }
+  };
+  const me = info(process.pid);
+  if (!me || !me.tty || me.tty === '?' || me.tty === '??') return null;
+  let pid = process.pid;
+  for (let i = 0; i < 32; i += 1) {
+    const cur = info(pid);
+    if (!cur || cur.ppid <= 1) break;
+    const parent = info(cur.ppid);
+    if (!parent || parent.tty !== me.tty) break;
+    pid = cur.ppid;
+  }
+  return pid === process.pid ? null : pid;
+}
+
+function clearAndCloseTerminal() {
+  // clear screen + scrollback, cursor home
+  process.stdout.write('\x1b[3J\x1b[H\x1b[2J');
+  const shell = terminalShell();
+  if (!shell) return; // we are the terminal's own process: exiting closes it
+  try { process.kill(shell, 'SIGHUP'); } catch { return; }
+  setTimeout(() => {
+    try { process.kill(shell, 0); process.kill(shell, 'SIGKILL'); } catch { /* already gone */ }
+  }, 400).unref();
+}
+
 function statusColor(status) {
   if (status >= 500) return c.red;
   if (status >= 400) return c.yellow;
@@ -260,6 +302,11 @@ function main() {
     onStop: ({ via, ip } = {}) => {
       const where = via === 'web' ? `web UI${ip ? ` · ${ip}` : ''}` : 'terminal';
       console.log(`\n  ${c.magenta('■')} stopped ${c.dim(`(${where})`)}`);
+      if (via === 'web' && opts.closeTerminal) {
+        clearAndCloseTerminal();
+        setTimeout(() => process.exit(0), 500);
+        return;
+      }
       setTimeout(() => process.exit(0), 60);
     },
   });
@@ -294,6 +341,7 @@ function main() {
     if (bound.fellBack) push('port', c.yellow(`${opts.port} was busy, using ${port}`));
     push('thumbs', opts.thumbs ? (engine === 'unavailable' ? c.yellow('no engines found (ffmpeg / ImageMagick / poppler)') : c.green(engine)) : c.dim('off'));
     push('mode', `${c.dim('read-only')} ${c.dim('· stop button on')}`);
+    if (opts.closeTerminal) push('on stop', c.yellow('clears and closes this terminal (web UI stop only)'));
 
     console.log('');
     console.log(`  ${c.bold('fileserve')} ${c.dim(VERSION)}`);
