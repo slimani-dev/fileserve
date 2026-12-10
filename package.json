@@ -1,0 +1,39 @@
+{
+  "name": "fileserve",
+  "version": "1.0.0",
+  "description": "Zero-dependency terminal file server with a gallery UI, generated thumbnails and system file icons.",
+  "keywords": [
+    "http-server",
+    "file-server",
+    "static-server",
+    "thumbnails",
+    "cli"
+  ],
+  "homepage": "https://github.com/slimani-dev/fileserve#readme",
+  "bugs": {
+    "url": "https://github.com/slimani-dev/fileserve/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/slimani-dev/fileserve.git"
+  },
+  "license": "MIT",
+  "author": "Mohamed Slimani",
+  "type": "module",
+  "bin": {
+    "fileserve": "bin/fileserve.js"
+  },
+  "files": [
+    "bin",
+    "lib",
+    "public",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node bin/fileserve.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

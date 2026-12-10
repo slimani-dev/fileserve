@@ -1,0 +1,328 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import { createApp } from '../lib/server.js';
+
+const VERSION = '1.0.0';
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+const tty = process.stdout.isTTY && !process.env.NO_COLOR;
+const paint = (code, text) => (tty ? `\x1b[${code}m${text}\x1b[0m` : text);
+const c = {
+  dim: (t) => paint('2', t),
+  bold: (t) => paint('1', t),
+  accent: (t) => paint('38;5;111', t),
+  green: (t) => paint('38;5;114', t),
+  yellow: (t) => paint('38;5;179', t),
+  red: (t) => paint('38;5;203', t),
+  cyan: (t) => paint('38;5;80', t),
+  magenta: (t) => paint('38;5;176', t),
+};
+
+const HELP = `
+${c.bold('fileserve')} ${c.dim(VERSION)} — serve a folder with a gallery UI in your browser.
+
+${c.bold('USAGE')}
+  fileserve [directory] [options]
+
+${c.bold('OPTIONS')}
+  -p, --port <port>   port to listen on (default 8080, 0 = random)
+  -H, --host <host>   interface to bind (default 0.0.0.0)
+  -o, --open          open the browser after start
+  -a, --all           show hidden files and folders
+      --no-thumbs     disable thumbnail generation
+      --cors          send Access-Control-Allow-* headers
+      --index         serve index.html when a folder has one
+  -v, --verbose       log page and file requests
+  -vv                 log every request (API, thumbnails, assets too)
+  -V, --version       print version
+  -h, --help          show this help
+
+${c.bold('EXAMPLES')}
+  fileserve                      serve the current folder on :8080
+  fileserve ~/Downloads -p 9000  serve Downloads on :9000
+  fileserve media -o             open the browser
+  fileserve . --no-thumbs -a     no thumbnails, include dotfiles
+
+${c.dim('Stop with Ctrl+C, or the power button in the web UI.')}
+`;
+
+function fmtBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let value = bytes;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) { value /= 1024; i += 1; }
+  const digits = value >= 100 || i === 0 ? 0 : value >= 10 ? 1 : 2;
+  return `${value.toFixed(digits).replace(/\.0+$/, '')} ${units[i]}`;
+}
+
+function tildeize(target) {
+  const home = os.homedir();
+  return target.startsWith(home) ? `~${target.slice(home.length)}` : target;
+}
+
+function parseArgs(argv) {
+  const opts = {
+    port: 8080,
+    host: '0.0.0.0',
+    open: false,
+    all: false,
+    thumbs: true,
+    cors: false,
+    index: false,
+    verbose: 0,
+  };
+  let dir = null;
+  let help = false;
+  let version = false;
+
+  const need = (flag, i) => {
+    const next = argv[i + 1];
+    if (next === undefined || next.startsWith('-')) throw new Error(`${flag} needs a value`);
+    return next;
+  };
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    const eq = arg.startsWith('--') ? arg.indexOf('=') : -1;
+    const flag = eq > -1 ? arg.slice(0, eq) : arg;
+
+    switch (flag) {
+      case '-h':
+      case '--help':
+        help = true;
+        break;
+      case '-V':
+      case '--version':
+        version = true;
+        break;
+      case '-p':
+      case '--port': {
+        const value = arg.includes('=') ? arg.slice(eq + 1) : need('--port', i);
+        if (!arg.includes('=')) i += 1;
+        const port = Number(value);
+        if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Port must be 0-65535');
+        opts.port = port;
+        break;
+      }
+      case '-H':
+      case '--host': {
+        const value = arg.includes('=') ? arg.slice(eq + 1) : need('--host', i);
+        if (!arg.includes('=')) i += 1;
+        opts.host = value;
+        break;
+      }
+      case '-o':
+      case '--open':
+        opts.open = true;
+        break;
+      case '-a':
+      case '--all':
+        opts.all = true;
+        break;
+      case '--no-thumbs':
+        opts.thumbs = false;
+        break;
+      case '--cors':
+        opts.cors = true;
+        break;
+      case '--index':
+        opts.index = true;
+        break;
+      case '-v':
+      case '--verbose':
+        opts.verbose = Math.max(opts.verbose, 1);
+        break;
+      case '-vv':
+        opts.verbose = 2;
+        break;
+      case '-q':
+      case '--quiet':
+        opts.verbose = 0;
+        break;
+      default:
+        if (flag.startsWith('-')) throw new Error(`Unknown option: ${flag}`);
+        if (dir !== null) throw new Error(`Unexpected argument: ${arg}`);
+        dir = arg;
+    }
+  }
+
+  return { opts, dir, help, version };
+}
+
+function listenOn(server, port, host) {
+  return new Promise((resolve, reject) => {
+    const onError = (err) => {
+      server.off('listening', onListening);
+      reject(err);
+    };
+    const onListening = () => {
+      server.off('error', onError);
+      resolve(server.address());
+    };
+    server.once('error', onError);
+    server.once('listening', onListening);
+    server.listen(port, host);
+  });
+}
+
+async function listenWithFallback(server, port, host) {
+  if (port === 0) {
+    const address = await listenOn(server, 0, host);
+    return { port: address.port, fellBack: false };
+  }
+  for (let i = 0; i < 25; i += 1) {
+    try {
+      await listenOn(server, port + i, host);
+      return { port: port + i, fellBack: i > 0 };
+    } catch (err) {
+      if (err.code !== 'EADDRINUSE') throw err;
+    }
+  }
+  throw new Error('No free port found');
+}
+
+function lanAddresses(host) {
+  const all = [];
+  const interfaces = os.networkInterfaces();
+  for (const list of Object.values(interfaces)) {
+    for (const item of list || []) {
+      if (item.family === 'IPv4' && !item.internal) all.push(item.address);
+    }
+  }
+  if (host === '0.0.0.0' || host === '::') return all;
+  if (host === '127.0.0.1' || host === 'localhost') return [];
+  return [host, ...all.filter((ip) => ip !== host)];
+}
+
+function statusColor(status) {
+  if (status >= 500) return c.red;
+  if (status >= 400) return c.yellow;
+  if (status >= 300) return c.cyan;
+  return c.green;
+}
+
+function main() {
+  let parsed;
+  try {
+    parsed = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(`${c.red('✖')} ${err.message}\n`);
+    console.log(HELP);
+    process.exit(1);
+  }
+
+  const { opts, dir, help, version } = parsed;
+
+  if (version) {
+    console.log(VERSION);
+    return;
+  }
+  if (help) {
+    console.log(HELP);
+    return;
+  }
+
+  const target = path.resolve(dir || process.cwd());
+  let root;
+  try {
+    root = fs.realpathSync(target);
+    if (!fs.statSync(root).isDirectory()) throw new Error('not a folder');
+  } catch {
+    console.error(`${c.red('✖')} ${target} is not a readable folder`);
+    process.exit(1);
+  }
+
+  const app = createApp({
+    root,
+    all: opts.all,
+    thumbs: opts.thumbs,
+    cors: opts.cors,
+    index: opts.index,
+    version: VERSION,
+    // quiet by default; -v = pages and files, -vv = everything
+    onLog: !opts.verbose ? null : (entry) => {
+      if (entry.url === '/favicon.ico') return;
+      if (opts.verbose < 2 && /^\/_(api|app)\//.test(entry.url)) return;
+      const status = statusColor(entry.status)(String(entry.status));
+      const method = c.dim(entry.method.padEnd(4));
+      const ms = c.dim(`${entry.ms.toFixed(0)}ms`);
+      console.log(`  ${status} ${method} ${entry.url} ${ms}`);
+    },
+    onWipe: ({ ip, removed, failed }) => {
+      console.log(`\n  ${c.red('✖')} deleted everything in ${tildeize(root)} ${c.dim(`(${removed} top-level items${failed ? `, ${failed} failed` : ''} · web UI${ip ? ` · ${ip}` : ''})`)}\n`);
+    },
+    onStop: ({ via, ip } = {}) => {
+      const where = via === 'web' ? `web UI${ip ? ` · ${ip}` : ''}` : 'terminal';
+      console.log(`\n  ${c.magenta('■')} stopped ${c.dim(`(${where})`)}`);
+      setTimeout(() => process.exit(0), 60);
+    },
+  });
+
+  (async () => {
+    let bound;
+    try {
+      bound = await listenWithFallback(app.server, opts.port, opts.host);
+    } catch (err) {
+      console.error(`${c.red('✖')} Could not listen: ${err.message}`);
+      process.exit(1);
+    }
+
+    const port = bound.port;
+    const localUrl = `http://localhost:${port}`;
+    const networks = lanAddresses(opts.host);
+    const engine = app.thumbs.engineLabel();
+    const fileCount = (() => {
+      try {
+        return fs.readdirSync(root).filter((n) => opts.all || !n.startsWith('.')).length;
+      } catch {
+        return 0;
+      }
+    })();
+
+    const lines = [];
+    const push = (key, value) => lines.push(`  ${c.dim(key.padEnd(9))} ${value}`);
+
+    push('root', c.bold(tildeize(root)));
+    push('local', c.accent(localUrl));
+    for (const ip of networks.slice(0, 3)) push('network', c.accent(`http://${ip}:${port}`));
+    if (bound.fellBack) push('port', c.yellow(`${opts.port} was busy, using ${port}`));
+    push('thumbs', opts.thumbs ? (engine === 'unavailable' ? c.yellow('no engines found (ffmpeg / ImageMagick / poppler)') : c.green(engine)) : c.dim('off'));
+    push('mode', `${c.dim('read-only')} ${c.dim('· stop button on')}`);
+
+    console.log('');
+    console.log(`  ${c.bold('fileserve')} ${c.dim(VERSION)}`);
+    console.log(`  ${c.dim('─'.repeat(58))}`);
+    console.log(lines.join('\n'));
+    console.log(`  ${c.dim('─'.repeat(58))}`);
+    console.log(`  ${c.dim('Ctrl+C or the power button in the UI to stop')}`);
+    console.log('');
+
+    if (opts.open) {
+      const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
+      try {
+        spawn(opener, [localUrl], { detached: true, stdio: 'ignore' }).unref();
+      } catch { /* ignore */ }
+    }
+
+    const onSignal = () => {
+      if (app.stopping) return;
+      console.log(`\n  ${c.magenta('■')} stopping…`);
+      app.stop({ via: 'signal' });
+      setTimeout(() => process.exit(0), 400);
+    };
+    process.on('SIGINT', onSignal);
+    process.on('SIGTERM', onSignal);
+
+    if (fileCount === 0) {
+      console.log(`  ${c.yellow('Heads up:')} the folder is empty. Drop files in ${tildeize(root)}.\n`);
+    }
+  })();
+}
+
+main();

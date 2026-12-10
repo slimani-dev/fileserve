@@ -1,0 +1,198 @@
+<div align="center">
+
+# fileserve
+
+**Serve any folder as a fast, good-looking gallery in your browser.**
+One command, zero dependencies, thumbnails for everything.
+
+```bash
+npx github:slimani-dev/fileserve ~/Pictures
+```
+
+![fileserve grid view](docs/desktop-photos.webp)
+
+</div>
+
+---
+
+fileserve is a tiny Node.js file server for the moments you just want to *look at*
+a folder (or open it on the phone on the couch) without uploading it anywhere.
+Point it at a directory and you get a gallery with real thumbnails for photos,
+videos, PDFs and audio, a full-screen viewer, search, and a power button that
+shuts the server down from the page.
+
+- **No install, no dependencies.** Plain Node 18+, one `bin` script.
+- **Read-only by design.** Nothing can be uploaded, renamed or created.
+- **Phone-friendly.** Open the printed network URL on any device on your Wi-Fi.
+
+## Quick start
+
+```bash
+# run without installing
+npx github:slimani-dev/fileserve [folder] [options]
+pnpm dlx github:slimani-dev/fileserve [folder] [options]
+
+# or clone and link it as a global `fileserve` command
+git clone https://github.com/slimani-dev/fileserve.git
+cd fileserve && npm link
+fileserve ~/Downloads -o
+```
+
+fileserve prints a local and a network address. If port 8080 is busy it moves
+to the next free one and tells you.
+
+## Features
+
+<table>
+<tr>
+<td width="50%">
+
+**Viewer**
+
+![viewer](docs/desktop-viewer.webp)
+
+Full-screen preview with arrow-key navigation and a details panel (`i`).
+Video streams with range requests, images over 2 MB open as a 2048px preview
+with an *Original* button, PDFs render inline, HTML opens in a sandboxed frame,
+text and code get a reader.
+
+</td>
+<td width="50%">
+
+**List view**
+
+![list view](docs/desktop-list.webp)
+
+A compact table with type, size and date, each with a tiny thumbnail.
+Switch with `g` / `l`; the choice is remembered.
+
+</td>
+</tr>
+</table>
+
+<table>
+<tr>
+<td width="34%"><img src="docs/mobile-grid.webp" alt="mobile grid"></td>
+<td width="34%"><img src="docs/mobile-filters.webp" alt="mobile sort and filter panel"></td>
+<td>
+
+**On your phone**
+
+The layout folds into three compact rows, and a side panel holds sorting,
+order, view and type filters (images, videos, PDFs, documents…) with counts.
+The Back button closes the viewer or panel instead of leaving the page.
+
+</td>
+</tr>
+</table>
+
+### Everything else
+
+- **Thumbnails on demand** for images (transparency kept), video frames, audio
+  waveforms and PDF first pages, generated once and cached in
+  `~/.cache/fileserve/thumbs`.
+- **System file icons** from your freedesktop icon theme (Adwaita, Yaru,
+  Papirus…), with built-in glyphs as a fallback.
+- **Big folders stay fast.** The first 150 entries arrive in milliseconds, the
+  rest stream in behind them, and the page renders in chunks as you scroll
+  (tested with 5,000 files).
+- **Search** filters the current folder as you type; press `Enter` to search
+  every subfolder.
+- **Stop from the page.** Click the power button to shut the server down (with a
+  confirmation) and free the port.
+- **Wipe the folder.** *Hold* the power button for a second to open a separate
+  dialog that deletes everything inside the served folder and keeps the folder
+  itself. You confirm by typing the folder's name.
+- **Proper HTTP**: range requests for seeking, ETag/304, gzip for the UI,
+  correct `Content-Disposition` downloads.
+
+## Options
+
+```
+fileserve [directory] [options]
+
+-p, --port <port>   port to listen on (default 8080, 0 = random)
+-H, --host <host>   interface to bind (default 0.0.0.0)
+-o, --open          open the browser after start
+-a, --all           show hidden files and folders
+    --no-thumbs     disable thumbnail generation
+    --cors          send Access-Control-Allow-* headers
+    --index         serve index.html when a folder has one
+-v, --verbose       log page and file requests
+-vv                 log every request (API, thumbnails, assets too)
+-V, --version       print version
+-h, --help          show this help
+```
+
+The terminal stays quiet by default; stops and wipes are always printed.
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| `/` | focus the filter |
+| `Enter` | search subfolders (in the filter) · close the viewer |
+| `←` `→` | previous / next file in the viewer |
+| `i` | toggle the details panel |
+| `g` / `l` | grid / list view |
+| `r` | refresh |
+| `Esc` | close viewer, panel or dialog · clear search |
+
+## Thumbnails
+
+fileserve uses whatever is installed. Nothing is required: without these tools
+files simply show their type icon.
+
+| Type | Tool |
+| --- | --- |
+| Photos | ImageMagick (`magick` / `convert`), then `vipsthumbnail`, then ffmpeg |
+| Video | `ffmpeg` (plus `ffprobe` for duration and the seek point) |
+| Audio | `ffmpeg` waveform |
+| PDF | `pdftoppm` (poppler), ImageMagick as fallback |
+
+```bash
+sudo apt install ffmpeg imagemagick poppler-utils   # Debian / Ubuntu
+brew install ffmpeg imagemagick poppler             # macOS
+```
+
+## Security
+
+fileserve is meant for your own machine and your own network.
+
+- **No authentication.** Anyone who can reach the port can browse the folder,
+  stop the server and use the hold-to-delete dialog. The per-run token those
+  actions need is embedded in the page. Bind to localhost if that is not what
+  you want:
+
+  ```bash
+  fileserve . -H 127.0.0.1
+  ```
+
+- **Symbolic links are never followed.** They are hidden from listings and
+  search, and any path that goes through one returns 404. Hard links are
+  ordinary files. Wiping removes links themselves, never their targets.
+- **HTML and SVG are sandboxed.** They are served with a CSP `sandbox` header
+  and previewed in a sandboxed frame or as an image, so their scripts never
+  run on fileserve's origin.
+
+## How it is built
+
+```
+bin/fileserve.js   CLI, banner, port fallback, logging, signals
+lib/server.js      routing, range serving, paging, search, stop & wipe
+lib/thumbs.js      thumbnail / preview generation and cache
+lib/mime.js        extension -> MIME type and file kind
+lib/icons.js       freedesktop icon theme lookup
+lib/tools.js       PATH detection and child-process helper
+public/            the UI: index.html, style.css, app.js (no build step)
+```
+
+## Credits
+
+Screenshot photos are from [Unsplash](https://unsplash.com) via
+[Lorem Picsum](https://picsum.photos). The video still is from
+*Big Buck Bunny* © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
+## License
+
+[MIT](LICENSE)

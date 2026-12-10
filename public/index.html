@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="stop-token" content="__STOP_TOKEN__">
+<meta name="color-scheme" content="dark light">
+<title>fileserve</title>
+<link rel="icon" href="/_app/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/_app/style.css">
+</head>
+<body>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8aa4ff"/>
+      <stop offset="1" stop-color="#4ed9c0"/>
+    </linearGradient>
+  </defs>
+</svg>
+
+<div class="app" id="app">
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Start of folder">
+      <span class="brand-mark">
+        <svg viewBox="0 0 24 24" fill="none" stroke="url(#brandGrad)" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 3.2 4.6 7.3v9.4L12 20.8l7.4-4.1V7.3z"/>
+          <path d="M4.7 7.4 12 11.5l7.3-4.1M12 11.5v9.2"/>
+        </svg>
+      </span>
+      <span class="brand-name">fileserve</span>
+    </a>
+
+    <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+
+    <div class="tools">
+      <label class="search" for="q">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.4"/><path d="m15.8 15.8 3.7 3.7"/></svg>
+        <input id="q" type="search" placeholder="Filter this folder…" autocomplete="off" spellcheck="false" aria-label="Filter files">
+        <kbd>/</kbd>
+      </label>
+
+      <div class="tool-group" role="group" aria-label="Sorting">
+        <span class="select">
+          <select id="sort" aria-label="Sort by">
+            <option value="name">Name</option>
+            <option value="date">Modified</option>
+            <option value="size">Size</option>
+            <option value="type">Type</option>
+          </select>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m7 10 5 5 5-5"/></svg>
+        </span>
+        <button class="btn icon" id="dirBtn" title="Toggle sort direction" aria-label="Toggle sort direction">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>
+        </button>
+      </div>
+
+      <div class="seg" id="viewSeg" role="group" aria-label="View">
+        <button data-view="grid" title="Grid view" aria-label="Grid view">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>
+        </button>
+        <button data-view="list" title="List view" aria-label="List view">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+      </div>
+
+      <button class="btn icon" id="filterBtn" title="Sort and filter" aria-label="Sort and filter" aria-controls="drawer" aria-expanded="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
+        <span class="filter-count" id="filterCount" hidden></span>
+      </button>
+
+      <button class="btn icon" id="refreshBtn" title="Refresh (r)" aria-label="Refresh">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5A8 8 0 1 0 18 17"/><path d="M20 4.5v6h-6"/></svg>
+      </button>
+
+      <button class="btn icon" id="themeBtn" title="Toggle theme" aria-label="Toggle theme">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.4 14.6A8.4 8.4 0 0 1 9.4 3.6a8.4 8.4 0 1 0 11 11Z"/></svg>
+      </button>
+
+      <button class="btn icon danger" id="stopBtn" title="Stop the server (hold to delete all files)" aria-label="Stop the server">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.1 6.8a8.2 8.2 0 1 0 11.8 0"/></svg>
+      </button>
+    </div>
+  </header>
+
+  <main class="main">
+    <div class="head">
+      <div class="head-text">
+        <h1 id="title">Files</h1>
+        <p id="subtitle" class="subtitle">Loading…</p>
+      </div>
+      <div class="head-actions" id="headActions"></div>
+    </div>
+
+    <div id="searchNotice" class="search-notice" hidden></div>
+    <div id="content" class="content" aria-live="polite"></div>
+  </main>
+
+  <footer class="statusbar">
+    <div class="status-left">
+      <span class="dot" id="statusDot"></span>
+      <span id="statusMain">Connecting…</span>
+    </div>
+    <div class="status-right" id="statusRight">fileserve</div>
+  </footer>
+</div>
+
+<div class="drawer-wrap" id="drawer" hidden>
+  <aside class="drawer" role="dialog" aria-modal="true" aria-label="Sort and filter">
+    <div class="drawer-head">
+      <strong>Sort &amp; filter</strong>
+      <button class="btn icon ghost" data-drawer="close" aria-label="Close">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="drawerBody"></div>
+    <div class="drawer-foot">
+      <button class="btn ghost" data-drawer="reset">Reset</button>
+      <button class="btn primary" data-drawer="close">Show results</button>
+    </div>
+  </aside>
+</div>
+
+<div class="lightbox" id="lightbox" hidden aria-modal="true" role="dialog" aria-label="File preview"></div>
+
+<div class="modal-wrap" id="modal" hidden aria-modal="true" role="dialog"></div>
+
+<div class="toasts" id="toasts"></div>
+
+<div class="stopped" id="stopped" hidden>
+  <div class="stopped-card">
+    <div class="stopped-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.1 6.8a8.2 8.2 0 1 0 11.8 0"/></svg>
+    </div>
+    <h1>Server stopped</h1>
+    <p>fileserve has shut down. You can close this tab, or start it again from the terminal.</p>
+    <code>fileserve files</code>
+  </div>
+</div>
+
+<script src="/_app/app.js"></script>
+</body>
+</html>
