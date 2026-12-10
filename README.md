@@ -128,9 +128,17 @@ fileserve [directory] [options]
 The terminal stays quiet by default; stops and wipes are always printed.
 
 With `-x`, pressing the power button in the page also clears the terminal
-(scrollback included) and closes it, by ending the shell that owns it; most
-terminal apps close the window or tab when that happens. Inside tmux or screen
-that closes the pane. `Ctrl+C` keeps the terminal open.
+(scrollback included) and closes it. `Ctrl+C` keeps the terminal open.
+
+For a clean close, start it with `exec` so fileserve replaces the shell:
+
+```bash
+exec npx github:slimani-dev/fileserve ~/Pictures -x
+```
+
+Without `exec`, fileserve ends the shell that owns the terminal instead. Most
+terminals close the tab then, but some (GNOME's Ptyxis, for one) keep it open
+with an "exited from signal" banner. Inside tmux or screen it closes the pane.
 
 ## Keyboard
 

@@ -213,9 +213,9 @@ function terminalShell() {
   if (!process.stdin.isTTY || !process.stdout.isTTY || process.platform === 'win32') return null;
   const info = (pid) => {
     try {
-      const out = execFileSync('ps', ['-o', 'ppid=,tty=', '-p', String(pid)], { encoding: 'utf8' }).trim();
-      const [ppid, tty] = out.split(/\s+/);
-      return { ppid: Number(ppid), tty };
+      const out = execFileSync('ps', ['-o', 'ppid=,tty=,comm=', '-p', String(pid)], { encoding: 'utf8' }).trim();
+      const [ppid, tty, ...comm] = out.split(/\s+/);
+      return { ppid: Number(ppid), tty, comm: comm.join(' ') };
     } catch { return null; }
   };
   const me = info(process.pid);
@@ -228,8 +228,14 @@ function terminalShell() {
     if (!parent || parent.tty !== me.tty) break;
     pid = cur.ppid;
   }
-  return pid === process.pid ? null : pid;
+  if (pid === process.pid) return null;
+  // Only an interactive shell needs to be ended. If the top of the terminal is
+  // a launcher (npm/npx/pnpm after `exec`), exiting normally closes it cleanly.
+  const name = path.basename(info(pid)?.comm || '').replace(/^-/, '');
+  return SHELLS.has(name) ? pid : null;
 }
+
+const SHELLS = new Set(['bash', 'zsh', 'fish', 'sh', 'dash', 'ksh', 'mksh', 'tcsh', 'csh', 'nu', 'xonsh', 'elvish', 'ash']);
 
 function clearAndCloseTerminal() {
   // clear screen + scrollback, cursor home
@@ -341,7 +347,10 @@ function main() {
     if (bound.fellBack) push('port', c.yellow(`${opts.port} was busy, using ${port}`));
     push('thumbs', opts.thumbs ? (engine === 'unavailable' ? c.yellow('no engines found (ffmpeg / ImageMagick / poppler)') : c.green(engine)) : c.dim('off'));
     push('mode', `${c.dim('read-only')} ${c.dim('· stop button on')}`);
-    if (opts.closeTerminal) push('on stop', c.yellow('clears and closes this terminal (web UI stop only)'));
+    if (opts.closeTerminal) {
+      push('on stop', c.yellow('clears and closes this terminal (web UI stop only)'));
+      if (terminalShell()) push('', c.dim('tip: start it with `exec` so the tab closes cleanly instead of showing "exited from signal"'));
+    }
 
     console.log('');
     console.log(`  ${c.bold('fileserve')} ${c.dim(VERSION)}`);
