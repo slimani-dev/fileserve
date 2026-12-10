@@ -747,6 +747,7 @@
     renderLightbox();
     el.lb.hidden = false;
     document.body.style.overflow = 'hidden';
+    document.body.classList.add('lb-open');
     pushOverlayEntry();
   }
 
@@ -758,6 +759,7 @@
     refreshWatchBars(played);
     el.lb.hidden = true;
     el.lb.innerHTML = '';
+    document.body.classList.remove('lb-open');
     el.lb.classList.remove('info-open');
     document.body.style.overflow = state.closeModal ? 'hidden' : '';
     consumeOverlayEntry();

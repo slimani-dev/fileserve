@@ -778,12 +778,16 @@ a.crumb:hover { background: var(--panel-3); color: var(--text); }
   z-index: 80;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  /* opaque on purpose: a full-screen backdrop blur is recomposited on every
+     video frame and makes playback stutter on phones */
   background:
     radial-gradient(900px 600px at 30% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%),
-    rgba(5, 7, 11, .9);
-  backdrop-filter: blur(22px) saturate(120%);
+    #07090e;
   animation: fade .16s ease;
 }
+/* the gallery behind the viewer is hidden while it is open, so thousands of
+   cards are not painted or composited underneath a playing video */
+body.lb-open .app { visibility: hidden; }
 .lightbox.info-open { grid-template-columns: minmax(0, 1fr) 340px; }
 @keyframes fade { from { opacity: 0; } }
 
@@ -1269,6 +1273,7 @@ a.crumb:hover { background: var(--panel-3); color: var(--text); }
   .lightbox.info-open { grid-template-columns: 1fr; grid-template-rows: minmax(0, 1fr) auto; }
   .lb-stage, .lightbox.info-open .lb-stage { padding: 62px 12px 16px; }
   .lb-media, .lb-img, .lb-video { max-height: calc(100dvh - 110px); }
+  .lb-video { border-radius: 0; box-shadow: none; }
   .lightbox.info-open .lb-media, .lightbox.info-open .lb-img, .lightbox.info-open .lb-video { max-height: calc(56dvh - 80px); }
   .lb-pdf, .lb-text { height: calc(100dvh - 110px); }
   .lightbox.info-open .lb-pdf, .lightbox.info-open .lb-text { height: calc(56dvh - 80px); }
