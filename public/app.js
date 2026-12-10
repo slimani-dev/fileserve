@@ -1133,9 +1133,17 @@
     consumeOverlayEntry();
   }
 
-  function toggleInfo() {
+  // The details panel gets its own history entry, so Back (or the return
+  // gesture on a phone) closes the panel first, then the viewer.
+  function toggleInfo({ fromPop = false } = {}) {
     if (!state.lb) return;
     state.lb.info = !state.lb.info;
+    if (state.lb.info) {
+      history.pushState({ ...(history.state || {}), overlay: true, panel: true }, '', location.href);
+    } else if (!fromPop && history.state?.panel) {
+      state.ignorePop = true;
+      history.back();
+    }
     el.lb.classList.toggle('info-open', state.lb.info);
     const button = el.lb.querySelector('[data-lb="info"]');
     if (button) {
@@ -1326,7 +1334,8 @@
   function consumeOverlayEntry() {
     if (!history.state?.overlay) return;
     state.ignorePop = true;
-    history.back();
+    // a details-panel entry sits on top of the viewer's: drop both
+    history.go(history.state.panel ? -2 : -1);
   }
 
   function openModal({ title, body, confirm = 'Confirm', cancel = 'Cancel', danger = false, input = null, onConfirm }) {
@@ -1760,6 +1769,7 @@
     window.addEventListener('popstate', () => {
       if (state.ignorePop) { state.ignorePop = false; return; }
       if (state.closeModal) { state.closeModal(); return; }
+      if (state.lb?.info) { toggleInfo({ fromPop: true }); return; }
       if (state.lb) { closeLightbox(); return; }
       if (state.drawerOpen) { closeDrawer({ fromPop: true }); return; }
 
@@ -1775,6 +1785,7 @@
         // Esc that just left full screen must not also close the viewer
         if (state.lb && (fullscreenElement() || Date.now() - (state.fsExitAt || 0) < 400)) return;
         if (state.lb && state.pseudoFs) { toggleFullscreen(); return; }
+        if (state.lb?.info) { toggleInfo(); return; }
         if (state.lb) { closeLightbox(); return; }
         if (state.closeModal) { state.closeModal(); return; }
         if (state.drawerOpen) { closeDrawer(); return; }
@@ -1800,8 +1811,18 @@
         }
         if (event.key === 'ArrowLeft') { event.preventDefault(); lbNav(-1); }
         if (event.key === 'ArrowRight') { event.preventDefault(); lbNav(1); }
-        if (event.key === 'Enter') { event.preventDefault(); closeLightbox(); }
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          if (state.lb.info) toggleInfo();
+          else closeLightbox();
+        }
         if (event.key === 'i' && !typing) { event.preventDefault(); toggleInfo(); }
+        return;
+      }
+
+      if (state.drawerOpen && event.key === 'Enter' && !event.target.closest?.('button')) {
+        event.preventDefault();
+        closeDrawer();
         return;
       }
 
