@@ -32,11 +32,19 @@ shuts the server down from the page.
 npx github:slimani-dev/fileserve [folder] [options]
 pnpm dlx github:slimani-dev/fileserve [folder] [options]
 
-# or clone and link it as a global `fileserve` command
-git clone https://github.com/slimani-dev/fileserve.git
-cd fileserve && npm link
+# or install the `fileserve` command globally
+npm i -g github:slimani-dev/fileserve      # or: pnpm add -g github:slimani-dev/fileserve
 fileserve ~/Downloads -o
 ```
+
+### Updates
+
+fileserve checks GitHub for a newer release when it starts (at most once a day,
+in the background; only the repository's public release info is fetched). When
+one exists, the terminal prints the update command and the page shows an
+**Update available** link next to the GitHub link in the status bar. Update a
+global install by running the same install command again. Turn the check off
+with `--no-update-check` or `FILESERVE_NO_UPDATE_CHECK=1`.
 
 fileserve prints a local and a network address. If port 8080 is busy it moves
 to the next free one and tells you.
@@ -121,6 +129,7 @@ fileserve [directory] [options]
     --no-thumbs     disable thumbnail generation
     --cors          send Access-Control-Allow-* headers
     --index         serve index.html when a folder has one
+    --no-update-check  do not ask GitHub for a newer release
 -x, --close-terminal  when stopped from the web UI, clear and close this terminal
 -v, --verbose       log page and file requests
 -vv                 log every request (API, thumbnails, assets too)
@@ -202,6 +211,7 @@ lib/thumbs.js      thumbnail / preview generation and cache
 lib/mime.js        extension -> MIME type and file kind
 lib/icons.js       freedesktop icon theme lookup
 lib/tools.js       PATH detection and child-process helper
+lib/update.js      GitHub release check (cached for a day)
 public/            the UI: index.html, style.css, app.js (no build step)
 ```
 

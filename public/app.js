@@ -27,6 +27,7 @@
     sun: svg('<circle cx="12" cy="12" r="4.2"/><path d="M12 2.6v2.2M12 19.2v2.2M4.3 4.3l1.6 1.6M18.1 18.1l1.6 1.6M2.6 12h2.2M19.2 12h2.2M4.3 19.7l1.6-1.6M18.1 5.9l1.6-1.6"/>'),
     moon: svg('<path d="M20.4 14.6A8.4 8.4 0 0 1 9.4 3.6a8.4 8.4 0 1 0 11 11Z"/>'),
     info: svg('<circle cx="12" cy="12" r="9"/><path d="M12 11v5.3"/><path d="M12 7.7h.01"/>'),
+    github: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.38.2 2.4.1 2.65.64.7 1.03 1.59 1.03 2.68 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2Z"/></svg>',
   };
 
   const glyphs = {
@@ -413,7 +414,14 @@
 
     if (state.data?.features) {
       const f = state.data.features;
-      el.statusRight.textContent = `thumbs: ${f.engine} · fileserve v${f.version}`;
+      const upd = f.update
+        ? `<a class="update-link" href="${esc(f.update.url)}" target="_blank" rel="noopener" title="See what's new">Update available · v${esc(f.update.latest)}</a>`
+        : '';
+      const repo = f.repo
+        ? `<a class="repo-link" href="${esc(f.repo)}" target="_blank" rel="noopener" title="fileserve on GitHub">${I.github}<span>GitHub</span></a>`
+        : '';
+      const html = `${upd}<span class="engine">thumbs: ${esc(f.engine)} · fileserve v${esc(f.version)}</span>${repo}`;
+      if (el.statusRight.innerHTML !== html) el.statusRight.innerHTML = html;
     }
   }
 

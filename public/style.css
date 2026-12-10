@@ -1118,6 +1118,18 @@ a.crumb:hover { background: var(--panel-3); color: var(--text); }
 .status-left, .status-right { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .status-left #statusMain { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .status-right { font-family: var(--mono); font-size: 10.5px; gap: 10px; }
+.repo-link, .update-link { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); text-decoration: none; }
+.repo-link svg { width: 13px; height: 13px; }
+.repo-link:hover { color: var(--text); }
+.update-link {
+  padding: 2px 8px;
+  border-radius: 99px;
+  font-family: var(--sans);
+  font-weight: 600;
+  color: #081018;
+  background: linear-gradient(90deg, #7c9cff, #4ed9c0);
+}
+.update-link:hover { filter: brightness(1.08); }
 .dot { width: 7px; height: 7px; border-radius: 99px; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 18%, transparent); flex: none; }
 .dot.off { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent); }
 
@@ -1268,7 +1280,7 @@ a.crumb:hover { background: var(--panel-3); color: var(--text); }
   .lb-next { right: 8px; }
 
   .statusbar { font-size: 11px; padding: 8px 12px; }
-  .status-right { display: none; }
+  .status-right .engine, .status-right .repo-link span { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

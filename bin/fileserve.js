@@ -6,8 +6,9 @@ import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { createApp } from '../lib/server.js';
+import { checkForUpdate, REPO, REPO_URL } from '../lib/update.js';
 
-const VERSION = '1.0.0';
+const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 const tty = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -37,6 +38,7 @@ ${c.bold('OPTIONS')}
       --no-thumbs     disable thumbnail generation
       --cors          send Access-Control-Allow-* headers
       --index         serve index.html when a folder has one
+      --no-update-check  do not ask GitHub for a newer release
   -x, --close-terminal  when stopped from the web UI, clear and close this terminal
   -v, --verbose       log page and file requests
   -vv                 log every request (API, thumbnails, assets too)
@@ -50,6 +52,7 @@ ${c.bold('EXAMPLES')}
   fileserve . --no-thumbs -a     no thumbnails, include dotfiles
 
 ${c.dim('Stop with Ctrl+C, or the power button in the web UI.')}
+${c.dim(REPO_URL)}
 `;
 
 function fmtBytes(bytes) {
@@ -77,6 +80,7 @@ function parseArgs(argv) {
     cors: false,
     index: false,
     closeTerminal: false,
+    updateCheck: !process.env.FILESERVE_NO_UPDATE_CHECK,
     verbose: 0,
   };
   let dir = null;
@@ -136,6 +140,9 @@ function parseArgs(argv) {
       case '-x':
       case '--close-terminal':
         opts.closeTerminal = true;
+        break;
+      case '--no-update-check':
+        opts.updateCheck = false;
         break;
       case '--index':
         opts.index = true;
@@ -321,8 +328,11 @@ function main() {
     process.exit(1);
   }
 
+  let update = null;
   const app = createApp({
     root,
+    repoUrl: REPO_URL,
+    getUpdate: () => (update && update.newer ? { latest: update.latest, url: update.url } : null),
     all: opts.all,
     thumbs: opts.thumbs,
     cors: opts.cors,
@@ -432,6 +442,15 @@ function main() {
 
     if (fileCount === 0) {
       console.log(`  ${c.yellow('Heads up:')} the folder is empty. Drop files in ${tildeize(root)}.\n`);
+    }
+
+    if (opts.updateCheck) {
+      checkForUpdate(VERSION).then((result) => {
+        update = result;
+        if (!result?.newer || app.stopping) return;
+        console.log(`  ${c.yellow('update available')} ${c.dim(VERSION)} → ${c.green(result.latest)}  ${c.dim(result.url)}`);
+        console.log(`  ${c.dim('npm i -g github:' + REPO + '   ·   or: npx --yes github:' + REPO + '#main')}\n`);
+      });
     }
   })();
 }

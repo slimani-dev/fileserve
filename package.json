@@ -1,6 +1,6 @@
 {
   "name": "fileserve",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Zero-dependency terminal file server with a gallery UI, generated thumbnails and system file icons.",
   "keywords": [
     "http-server",
