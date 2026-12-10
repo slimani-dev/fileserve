@@ -209,7 +209,21 @@ function lanAddresses(host) {
 // The shell that owns this terminal: walk up the parent chain while the parent
 // is still attached to our tty. Ending it makes the terminal app close the
 // window/tab. Returns null when there is no terminal (service, pipe, CI).
+// Top process of this terminal: { pid, shell } — shell=false means fileserve
+// (or npx/pnpm running it) replaced the shell via `exec`. null without a tty.
+let topCache;
+function terminalTop() {
+  if (topCache !== undefined) return topCache;
+  topCache = findTerminalTop();
+  return topCache;
+}
+
 function terminalShell() {
+  const top = terminalTop();
+  return top && top.shell ? top.pid : null;
+}
+
+function findTerminalTop() {
   if (!process.stdin.isTTY || !process.stdout.isTTY || process.platform === 'win32') return null;
   const info = (pid) => {
     try {
@@ -228,11 +242,30 @@ function terminalShell() {
     if (!parent || parent.tty !== me.tty) break;
     pid = cur.ppid;
   }
-  if (pid === process.pid) return null;
+  if (pid === process.pid) return { pid, shell: false };
   // Only an interactive shell needs to be ended. If the top of the terminal is
   // a launcher (npm/npx/pnpm after `exec`), exiting normally closes it cleanly.
   const name = path.basename(info(pid)?.comm || '').replace(/^-/, '');
-  return SHELLS.has(name) ? pid : null;
+  return { pid, shell: SHELLS.has(name) };
+}
+
+// Ctrl+C after `exec … -x`: nothing is left to return to, so hand the tab a
+// fresh shell instead of letting it close. Exiting that shell closes the tab.
+function continueInShell() {
+  const shell = process.env.SHELL || '/bin/bash';
+  console.log(`  ${c.dim(`server stopped · terminal kept open (${path.basename(shell)})`)}\n`);
+  if (process.stdin.isTTY) {
+    process.stdin.removeAllListeners('data');
+    process.stdin.setRawMode(false);
+    process.stdin.pause();
+  }
+  process.removeAllListeners('SIGINT');
+  process.removeAllListeners('SIGTERM');
+  process.on('SIGINT', () => {});
+  process.on('SIGTERM', () => {});
+  const child = spawn(shell, ['-i'], { stdio: 'inherit' });
+  child.on('exit', (code, signal) => process.exit(signal ? 1 : code ?? 0));
+  child.on('error', () => process.exit(0));
 }
 
 const SHELLS = new Set(['bash', 'zsh', 'fish', 'sh', 'dash', 'ksh', 'mksh', 'tcsh', 'csh', 'nu', 'xonsh', 'elvish', 'ash']);
@@ -254,6 +287,8 @@ function statusColor(status) {
   if (status >= 300) return c.cyan;
   return c.green;
 }
+
+let keepTerminal = false;
 
 function main() {
   let parsed;
@@ -313,6 +348,7 @@ function main() {
         setTimeout(() => process.exit(0), 500);
         return;
       }
+      if (keepTerminal) return; // Ctrl+C after `exec`: continueInShell takes over
       setTimeout(() => process.exit(0), 60);
     },
   });
@@ -367,14 +403,32 @@ function main() {
       } catch { /* ignore */ }
     }
 
-    const onSignal = () => {
+    const onSignal = (sig) => {
       if (app.stopping) return;
       console.log(`\n  ${c.magenta('■')} stopping…`);
+      const top = sig === 'SIGINT' && opts.closeTerminal ? terminalTop() : null;
+      keepTerminal = Boolean(top && !top.shell);
       app.stop({ via: 'signal' });
+      if (keepTerminal) {
+        setTimeout(continueInShell, 100);
+        return;
+      }
       setTimeout(() => process.exit(0), 400);
     };
     process.on('SIGINT', onSignal);
     process.on('SIGTERM', onSignal);
+
+    // After `exec npx … -x`, a Ctrl+C signal would also hit npx/sh, and npx
+    // re-raises it on exit, so the tab would close with "exited from signal".
+    // Take the key ourselves instead: in raw mode Ctrl+C is just a byte.
+    const top = opts.closeTerminal ? terminalTop() : null;
+    if (top && !top.shell && process.stdin.isTTY) {
+      process.stdin.setRawMode(true);
+      process.stdin.resume();
+      process.stdin.on('data', (buf) => {
+        if (buf.includes(0x03)) onSignal('SIGINT');
+      });
+    }
 
     if (fileCount === 0) {
       console.log(`  ${c.yellow('Heads up:')} the folder is empty. Drop files in ${tildeize(root)}.\n`);

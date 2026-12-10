@@ -128,7 +128,8 @@ fileserve [directory] [options]
 The terminal stays quiet by default; stops and wipes are always printed.
 
 With `-x`, pressing the power button in the page also clears the terminal
-(scrollback included) and closes it. `Ctrl+C` keeps the terminal open.
+(scrollback included) and closes it. Stopping by hand with `Ctrl+C` never closes
+it: under `exec` you get a fresh shell in the same tab.
 
 For a clean close, start it with `exec` so fileserve replaces the shell:
 
