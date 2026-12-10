@@ -59,8 +59,9 @@ to the next free one and tells you.
 
 ![viewer](docs/desktop-viewer.webp)
 
-Full-screen preview with arrow-key navigation and a details panel (`i`).
-Video streams with range requests, images over 2 MB open as a 2048px preview
+Preview with arrow-key and swipe navigation and a details panel (`i`). Press
+`f` for full screen: it stays full screen as you move to the next photo, video
+or document. Images over 2 MB open as a 2048px preview
 with an *Original* button, PDFs render inline, HTML opens in a sandboxed frame,
 text and code get a reader.
 
@@ -77,6 +78,15 @@ Switch with `g` / `l`; the choice is remembered.
 </td>
 </tr>
 </table>
+
+**Video player**
+
+![video player](docs/desktop-player.webp)
+
+Its own player in the style of Google Drive's: a slim progress bar you can
+drag, 10-second skips, speed (0.5x–2x), volume, picture-in-picture and full
+screen. Controls fade out while it plays, video streams with range requests,
+and on a phone a double tap on either side skips 10 seconds.
 
 <table>
 <tr>
@@ -159,7 +169,12 @@ with an "exited from signal" banner. Inside tmux or screen it closes the pane.
 | --- | --- |
 | `/` | focus the filter |
 | `Enter` | search subfolders (in the filter) · close the viewer |
-| `←` `→` | previous / next file in the viewer |
+| `←` `→` | previous / next file in the viewer (or swipe) |
+| `f` | full screen (stays on for the next file) |
+| `Space` / `k` | play / pause |
+| `j` / `l` | back / forward 10 seconds |
+| `m` | mute |
+| `0`–`9` | jump to 0–90 % of the video |
 | `i` | toggle the details panel |
 | `g` / `l` | grid / list view |
 | `r` | refresh |
@@ -218,8 +233,8 @@ public/            the UI: index.html, style.css, app.js (no build step)
 ## Credits
 
 Screenshot photos are from [Unsplash](https://unsplash.com) via
-[Lorem Picsum](https://picsum.photos). The video still is from
-*Big Buck Bunny* © Blender Foundation, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+[Lorem Picsum](https://picsum.photos); the video clips are made from those
+photos and ffmpeg test patterns.
 
 ## License
 

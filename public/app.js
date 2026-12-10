@@ -487,7 +487,9 @@
       <div class="cname" title="${esc(entry.name)}">${esc(entry.name)}</div>
       <div class="cmeta">
         ${state.results ? `<a class="reveal" href="${dirUrl(entry.parent)}" data-reveal="${esc(entry.parent)}" title="/${esc(entry.parent)}">/${esc(entry.parent || '')}</a>` : ''}
-        ${entry.dir ? '' : `<span class="size">${fmtSize(entry.size)}</span><span class="sep">·</span>`}
+        ${entry.dir
+          ? (entry.items == null ? '' : `<span class="size">${entry.items} item${entry.items === 1 ? '' : 's'}</span><span class="sep">·</span>`)
+          : `<span class="size">${fmtSize(entry.size)}</span><span class="sep">·</span>`}
         <span title="${esc(fmtDateFull(entry.mtime))}">${fmtDate(entry.mtime)}</span>
       </div>
     </a>`;
@@ -737,6 +739,367 @@
     window.open(rawUrl(entry.path), '_blank', 'noopener');
   }
 
+  // ---------------------------------------------------------------- player
+  // Our own video/audio controls in the style of Google Drive's player: a slim
+  // progress bar with a vertical handle and controls grouped in translucent pills.
+
+  const fill = (path) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">${path}</svg>`;
+  const P = {
+    play: fill('<path d="M8 5.6v12.8a1 1 0 0 0 1.5.86l10.2-6.4a1 1 0 0 0 0-1.72L9.5 4.74A1 1 0 0 0 8 5.6Z"/>'),
+    pause: fill('<rect x="6" y="5" width="4" height="14" rx="1.3"/><rect x="14" y="5" width="4" height="14" rx="1.3"/>'),
+    replay: svg('<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 3.5v3.7h3.7"/><path d="m10.5 9.2 4 2.8-4 2.8z" fill="currentColor"/>', 'stroke-width="1.9"'),
+    back10: svg('<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 3.5v3.7h3.7"/><text x="12.3" y="15.1" text-anchor="middle" font-size="7" font-weight="700" fill="currentColor" stroke="none" font-family="Roboto,Arial,sans-serif">10</text>', 'stroke-width="1.9"'),
+    fwd10: svg('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 3.5v3.7h-3.7"/><text x="11.7" y="15.1" text-anchor="middle" font-size="7" font-weight="700" fill="currentColor" stroke="none" font-family="Roboto,Arial,sans-serif">10</text>', 'stroke-width="1.9"'),
+    volume: svg('<path d="M4 9.5h3.2L11.5 6v12l-4.3-3.5H4z" fill="currentColor"/><path d="M15 9a4 4 0 0 1 0 6"/><path d="M17.6 6.4a7.6 7.6 0 0 1 0 11.2"/>', 'stroke-width="1.9"'),
+    muted: svg('<path d="M4 9.5h3.2L11.5 6v12l-4.3-3.5H4z" fill="currentColor"/><path d="m15.5 9.5 5 5M20.5 9.5l-5 5"/>', 'stroke-width="1.9"'),
+    fullscreen: svg('<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/>', 'stroke-width="2"'),
+    exitFullscreen: svg('<path d="M9 4v3.5A1.5 1.5 0 0 1 7.5 9H4M20 9h-3.5A1.5 1.5 0 0 1 15 7.5V4M15 20v-3.5a1.5 1.5 0 0 1 1.5-1.5H20M4 15h3.5A1.5 1.5 0 0 1 9 16.5V20"/>', 'stroke-width="2"'),
+    pip: svg('<rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11.5" width="6.5" height="5" rx="1" fill="currentColor" stroke="none"/>'),
+    next: fill('<path d="M6 6.4v11.2a.9.9 0 0 0 1.4.75l8-5.6a.9.9 0 0 0 0-1.5l-8-5.6A.9.9 0 0 0 6 6.4Z"/><rect x="16.5" y="6" width="2.3" height="12" rx="1.1"/>'),
+    prev: fill('<path d="M18 6.4v11.2a.9.9 0 0 1-1.4.75l-8-5.6a.9.9 0 0 1 0-1.5l8-5.6a.9.9 0 0 1 1.4.75Z"/><rect x="5.2" y="6" width="2.3" height="12" rx="1.1"/>'),
+  };
+  const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+  const clock = (seconds) => {
+    const total = Math.max(0, Math.floor(seconds || 0));
+    const h = Math.floor(total / 3600);
+    const m = Math.floor((total % 3600) / 60);
+    const s = total % 60;
+    return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+  };
+  const speedLabel = (rate) => `${rate}x`;
+
+  function playerHtml(entry, { hasPrev, hasNext }) {
+    const audio = entry.kind === 'audio';
+    const tag = audio ? 'audio' : 'video';
+    const poster = !audio && entry.thumb ? `poster="${thumbUrl(entry)}"` : '';
+    const pip = !audio && document.pictureInPictureEnabled
+      ? `<button class="vp-btn vp-pip" data-vp="pip" title="Picture in picture" aria-label="Picture in picture">${P.pip}</button>` : '';
+    const fs = audio ? '' : `<button class="vp-btn" data-vp="fs" title="Full screen (f)" aria-label="Full screen">${isFullscreen() ? P.exitFullscreen : P.fullscreen}</button>`;
+    return `<div class="vp ${audio ? 'audio' : 'video'} paused">
+      ${audio ? `<img class="wave" src="${thumbUrl(entry)}" alt="">` : ''}
+      <${tag} class="vp-media" src="${rawUrl(entry.path)}" ${poster} preload="metadata" autoplay playsinline></${tag}>
+      <div class="vp-spinner"></div>
+      <button class="vp-big" data-vp="toggle" aria-label="Play">${P.play}</button>
+      <div class="vp-seek left"><span>${P.back10}10 seconds</span></div>
+      <div class="vp-seek right"><span>${P.fwd10}10 seconds</span></div>
+      <div class="vp-controls">
+        <div class="vp-progress" aria-label="Seek" role="slider" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="vp-track"></div><div class="vp-buffer"></div><div class="vp-played"></div>
+          <div class="vp-handle"></div><div class="vp-hover">0:00</div>
+        </div>
+        <div class="vp-row">
+          <div class="vp-group"><button class="vp-btn vp-play" data-vp="toggle" title="Play (k)" aria-label="Play">${P.play}</button></div>
+          <div class="vp-group">
+            <button class="vp-btn" data-vp="back" title="Back 10 seconds (j)" aria-label="Back 10 seconds">${P.back10}</button>
+            <button class="vp-btn" data-vp="fwd" title="Forward 10 seconds (l)" aria-label="Forward 10 seconds">${P.fwd10}</button>
+            <span class="vp-time">0:00 / 0:00</span>
+          </div>
+          <div class="vp-group vp-hide-sm">
+            <button class="vp-btn" data-vp="prev" title="Previous file" aria-label="Previous file" ${hasPrev ? '' : 'disabled'}>${P.prev}</button>
+            <button class="vp-btn" data-vp="next" title="Next file" aria-label="Next file" ${hasNext ? '' : 'disabled'}>${P.next}</button>
+          </div>
+          <div class="vp-spacer"></div>
+          <div class="vp-group">
+            <span class="vp-vol">
+              <button class="vp-btn" data-vp="mute" title="Mute (m)" aria-label="Mute">${P.volume}</button>
+              <input type="range" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+            </span>
+            <span class="vp-speed-wrap"><button class="vp-btn" data-vp="speed" title="Playback speed" aria-label="Playback speed">1x</button></span>
+            ${pip}${fs}
+          </div>
+        </div>
+      </div>
+    </div>`;
+  }
+
+  function mountPlayer(root) {
+    const media = $('.vp-media', root);
+    const progress = $('.vp-progress', root);
+    const played = $('.vp-played', root);
+    const buffer = $('.vp-buffer', root);
+    const handle = $('.vp-handle', root);
+    const hover = $('.vp-hover', root);
+    const time = $('.vp-time', root);
+    const playBtn = $('.vp-play', root);
+    const big = $('.vp-big', root);
+    const muteBtn = $('[data-vp="mute"]', root);
+    const volume = $('.vp-vol input', root);
+    const speedBtn = $('[data-vp="speed"]', root);
+    let dragging = false;
+
+    const savedVolume = Number(localStorage.getItem('fs.volume'));
+    if (Number.isFinite(savedVolume) && localStorage.getItem('fs.volume') !== null) media.volume = savedVolume;
+    media.muted = localStorage.getItem('fs.muted') === '1';
+    media.playbackRate = state.rate || 1;
+    media.defaultPlaybackRate = state.rate || 1;
+
+    const duration = () => (Number.isFinite(media.duration) ? media.duration : 0);
+    const paint = () => {
+      const d = duration();
+      const pct = d ? (media.currentTime / d) * 100 : 0;
+      played.style.width = `${pct}%`;
+      handle.style.left = `${pct}%`;
+      progress.setAttribute('aria-valuenow', String(Math.round(pct)));
+      time.textContent = `${clock(media.currentTime)} / ${clock(d)}`;
+      let end = 0;
+      for (let i = 0; i < media.buffered.length; i++) {
+        if (media.buffered.start(i) <= media.currentTime + 0.5) end = Math.max(end, media.buffered.end(i));
+      }
+      buffer.style.width = d ? `${Math.min(100, (end / d) * 100)}%` : '0';
+    };
+    const syncPlay = () => {
+      const paused = media.paused;
+      root.classList.toggle('paused', paused);
+      root.classList.toggle('ended', media.ended);
+      playBtn.innerHTML = paused ? P.play : P.pause;
+      playBtn.title = paused ? 'Play (k)' : 'Pause (k)';
+      playBtn.setAttribute('aria-label', paused ? 'Play' : 'Pause');
+      big.innerHTML = media.ended ? P.replay : P.play;
+      big.classList.toggle('replay', media.ended);
+      pokeChrome();
+    };
+    const syncVolume = () => {
+      const silent = media.muted || media.volume === 0;
+      muteBtn.innerHTML = silent ? P.muted : P.volume;
+      volume.value = String(media.muted ? 0 : media.volume);
+      try {
+        localStorage.setItem('fs.volume', String(media.volume));
+        localStorage.setItem('fs.muted', media.muted ? '1' : '0');
+      } catch { /* ignore */ }
+    };
+
+    media.addEventListener('timeupdate', () => { if (!dragging) paint(); });
+    ['loadedmetadata', 'durationchange', 'progress', 'seeked'].forEach((type) => media.addEventListener(type, paint));
+    ['play', 'pause', 'ended'].forEach((type) => media.addEventListener(type, syncPlay));
+    media.addEventListener('waiting', () => root.classList.add('waiting'));
+    ['playing', 'canplay', 'pause'].forEach((type) => media.addEventListener(type, () => root.classList.remove('waiting')));
+    media.addEventListener('volumechange', syncVolume);
+    media.addEventListener('ratechange', () => { speedBtn.textContent = speedLabel(media.playbackRate); });
+    speedBtn.textContent = speedLabel(media.playbackRate);
+    syncVolume();
+
+    const api = {
+      media,
+      toggle() {
+        if (media.paused || media.ended) media.play().catch(() => {});
+        else media.pause();
+      },
+      seekBy(delta) {
+        const d = duration();
+        media.currentTime = Math.max(0, Math.min(d || Infinity, media.currentTime + delta));
+        flashSeek(delta);
+        paint();
+      },
+      seekTo(fraction) {
+        const d = duration();
+        if (d) media.currentTime = Math.max(0, Math.min(1, fraction)) * d;
+        paint();
+      },
+      toggleMute() {
+        if (media.muted || media.volume === 0) {
+          media.muted = false;
+          if (media.volume === 0) media.volume = 0.6;
+        } else {
+          media.muted = true;
+        }
+      },
+    };
+
+    function flashSeek(delta) {
+      const side = $(`.vp-seek.${delta < 0 ? 'left' : 'right'}`, root);
+      if (!side) return;
+      side.classList.add('show');
+      clearTimeout(side.timer);
+      side.timer = setTimeout(() => side.classList.remove('show'), 450);
+    }
+
+    // progress: click or drag to seek, hover shows the time under the pointer
+    const fractionAt = (event) => {
+      const rect = progress.getBoundingClientRect();
+      return Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+    };
+    const showHover = (fraction) => {
+      hover.style.left = `${fraction * 100}%`;
+      hover.textContent = clock(fraction * duration());
+    };
+    progress.addEventListener('pointerdown', (event) => {
+      dragging = true;
+      progress.classList.add('dragging');
+      progress.setPointerCapture(event.pointerId);
+      const f = fractionAt(event);
+      showHover(f);
+      api.seekTo(f);
+      event.preventDefault();
+    });
+    progress.addEventListener('pointermove', (event) => {
+      const f = fractionAt(event);
+      showHover(f);
+      if (dragging) {
+        played.style.width = `${f * 100}%`;
+        handle.style.left = `${f * 100}%`;
+        api.seekTo(f);
+      }
+    });
+    const endDrag = () => {
+      dragging = false;
+      progress.classList.remove('dragging');
+      paint();
+    };
+    progress.addEventListener('pointerup', endDrag);
+    progress.addEventListener('pointercancel', endDrag);
+
+    volume.addEventListener('input', () => {
+      media.volume = Number(volume.value);
+      media.muted = media.volume === 0;
+    });
+
+    function closeMenu() {
+      $('.vp-menu', root)?.remove();
+    }
+    function openSpeedMenu() {
+      if ($('.vp-menu', root)) return closeMenu();
+      const menu = document.createElement('div');
+      menu.className = 'vp-menu';
+      menu.innerHTML = SPEEDS.map((rate) => `<button data-rate="${rate}" class="${rate === media.playbackRate ? 'on' : ''}">${rate === 1 ? 'Normal' : speedLabel(rate)}</button>`).join('');
+      speedBtn.parentElement.appendChild(menu);
+    }
+
+    root.addEventListener('click', (event) => {
+      const rate = event.target.closest('[data-rate]');
+      if (rate) {
+        state.rate = Number(rate.dataset.rate);
+        media.playbackRate = state.rate;
+        media.defaultPlaybackRate = state.rate;
+        closeMenu();
+        return;
+      }
+      const button = event.target.closest('[data-vp]');
+      if (!button) {
+        closeMenu();
+        return;
+      }
+      const act = button.dataset.vp;
+      if (act !== 'speed') closeMenu();
+      if (act === 'toggle') api.toggle();
+      else if (act === 'back') api.seekBy(-10);
+      else if (act === 'fwd') api.seekBy(10);
+      else if (act === 'mute') api.toggleMute();
+      else if (act === 'speed') openSpeedMenu();
+      else if (act === 'pip') {
+        if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+        else media.requestPictureInPicture?.().catch(() => {});
+      } else if (act === 'fs') toggleFullscreen();
+      else if (act === 'prev') lbNav(-1);
+      else if (act === 'next') lbNav(1);
+    });
+
+    // the picture itself: a mouse click plays/pauses and a double click goes full screen;
+    // on touch a tap shows or hides the controls and a double tap on a side skips 10 seconds
+    let lastTap = { at: 0, x: 0 };
+    let tapTimer = null;
+    media.addEventListener('pointerup', (event) => {
+      if (event.pointerType === 'mouse') return;
+      const rect = media.getBoundingClientRect();
+      const x = (event.clientX - rect.left) / rect.width;
+      const now = Date.now();
+      if (now - lastTap.at < 300 && Math.abs(x - lastTap.x) < 0.2 && (x < 0.4 || x > 0.6)) {
+        clearTimeout(tapTimer);
+        api.seekBy(x < 0.5 ? -10 : 10);
+        lastTap = { at: now, x };
+        return;
+      }
+      lastTap = { at: now, x };
+      clearTimeout(tapTimer);
+      tapTimer = setTimeout(() => toggleChrome(), 260);
+    });
+    media.addEventListener('click', (event) => {
+      if (event.pointerType && event.pointerType !== 'mouse') return;
+      if (matchMedia('(hover: none)').matches) return;
+      api.toggle();
+    });
+    media.addEventListener('dblclick', (event) => {
+      if (matchMedia('(hover: none)').matches) return;
+      event.preventDefault();
+      toggleFullscreen();
+    });
+
+    paint();
+    syncPlay();
+    return api;
+  }
+
+  // ---------------------------------------------------------------- full screen & idle chrome
+  // The whole viewer goes full screen (not the <video>), so moving to the next
+  // file keeps it full screen whatever its type.
+
+  const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+  const isFullscreen = () => Boolean(state.pseudoFs || (fullscreenElement() && fullscreenElement() === el.lb));
+
+  function toggleFullscreen() {
+    if (!state.lb) return;
+    if (fullscreenElement()) {
+      (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+      return;
+    }
+    if (state.pseudoFs) {
+      state.pseudoFs = false;
+      syncFullscreen();
+      return;
+    }
+    const request = el.lb.requestFullscreen || el.lb.webkitRequestFullscreen;
+    if (!request) {
+      // iPhone Safari has no element full screen: hide the viewer chrome instead
+      state.pseudoFs = true;
+      syncFullscreen();
+      return;
+    }
+    const result = request.call(el.lb, { navigationUI: 'hide' });
+    result?.catch?.(() => { state.pseudoFs = true; syncFullscreen(); });
+  }
+
+  function syncFullscreen() {
+    const on = isFullscreen();
+    if (!on && el.lb.classList.contains('lb-fs')) state.fsExitAt = Date.now();
+    el.lb.classList.toggle('lb-fs', on);
+    for (const button of $$('[data-vp="fs"], [data-lb="fs"]', el.lb)) {
+      button.innerHTML = on ? P.exitFullscreen : P.fullscreen;
+      button.title = on ? 'Exit full screen (f)' : 'Full screen (f)';
+    }
+    if (on && fullscreenElement()) {
+      const video = $('video.vp-media', el.lb);
+      const landscape = video && video.videoWidth >= video.videoHeight;
+      if (landscape && matchMedia('(hover: none)').matches) screen.orientation?.lock?.('landscape').catch(() => {});
+    } else {
+      try { screen.orientation?.unlock?.(); } catch { /* not locked */ }
+    }
+    pokeChrome();
+  }
+
+  function chromeShouldIdle() {
+    if (!state.lb) return false;
+    if ($('.vp-menu', el.lb)) return false;
+    const media = state.lb.player?.media;
+    const playingVideo = media && media.tagName === 'VIDEO' && !media.paused && !media.ended;
+    return Boolean(playingVideo || isFullscreen());
+  }
+
+  function pokeChrome() {
+    if (!state.lb) return;
+    el.lb.classList.remove('idle');
+    clearTimeout(state.idleTimer);
+    state.idleTimer = setTimeout(() => {
+      if (chromeShouldIdle() && !state.overChrome) el.lb.classList.add('idle');
+    }, 2600);
+  }
+
+  function toggleChrome() {
+    if (el.lb.classList.contains('idle') || !chromeShouldIdle()) pokeChrome();
+    else {
+      clearTimeout(state.idleTimer);
+      el.lb.classList.add('idle');
+    }
+  }
+
   // ---------------------------------------------------------------- lightbox
 
   function openLightbox(entry) {
@@ -754,8 +1117,13 @@
   function closeLightbox() {
     if (!state.lb) return;
     state.lb.saveMedia?.();
+    releaseMedia();
     const played = state.lb.list.filter((e) => e.kind === 'video' || e.kind === 'audio');
     state.lb = null;
+    clearTimeout(state.idleTimer);
+    state.pseudoFs = false;
+    if (fullscreenElement()) (document.exitFullscreen || document.webkitExitFullscreen)?.call(document);
+    el.lb.classList.remove('lb-fs', 'idle');
     refreshWatchBars(played);
     el.lb.hidden = true;
     el.lb.innerHTML = '';
@@ -776,12 +1144,23 @@
     }
   }
 
+  // a detached <video> keeps playing its sound and downloading: stop it for real
+  function releaseMedia() {
+    const media = state.lb?.player?.media;
+    if (!media) return;
+    media.pause();
+    media.removeAttribute('src');
+    media.load();
+    state.lb.player = null;
+  }
+
   function lbNav(delta) {
     if (!state.lb) return;
     const next = state.lb.index + delta;
     if (next < 0 || next >= state.lb.list.length) return;
     state.lb.saveMedia?.();
     state.lb.saveMedia = null;
+    releaseMedia();
     state.lb.index = next;
     renderLightbox();
   }
@@ -806,11 +1185,9 @@
       }
     } else if (isHtml(entry)) {
       media = `<iframe class="lb-html" src="${raw}" title="${esc(entry.name)}" sandbox="allow-scripts allow-popups allow-forms" referrerpolicy="no-referrer"></iframe>`;
-    } else if (kind === 'video') {
+    } else if (kind === 'video' || kind === 'audio') {
       // preload=metadata + Range requests: the browser streams, it never pulls the whole file
-      media = `<video class="lb-video" src="${raw}" ${entry.thumb ? `poster="${thumbUrl(entry)}"` : ''} preload="metadata" controls autoplay playsinline></video>`;
-    } else if (kind === 'audio') {
-      media = `<div class="lb-audio"><img class="wave" src="${thumbUrl(entry)}" alt=""><audio src="${raw}" controls autoplay></audio></div>`;
+      media = playerHtml(entry, { hasPrev: index > 0, hasNext: index < list.length - 1 });
     } else if (kind === 'pdf') {
       media = `<iframe class="lb-pdf" src="${raw}" title="${esc(entry.name)}"></iframe>`;
     } else {
@@ -825,6 +1202,7 @@
           <span class="lb-name" title="${esc(entry.name)}">${esc(entry.name)}</span>
           <div class="lb-tools">
             ${origBtn}
+            <button class="act" data-lb="fs" title="${isFullscreen() ? 'Exit full screen' : 'Full screen'} (f)" aria-label="Full screen">${isFullscreen() ? P.exitFullscreen : P.fullscreen}</button>
             <button class="act ${state.lb.info ? 'active' : ''}" data-lb="info" title="Details (i)" aria-label="Toggle details" aria-pressed="${state.lb.info ? 'true' : 'false'}">${I.info}</button>
             <button class="act" data-act="download" title="Download">${I.download}</button>
             <button class="act" data-act="open" title="Open in new tab">${I.external}</button>
@@ -848,8 +1226,10 @@
 
     fillInfo(entry);
 
-    const player = $('.lb-video, .lb-audio audio', el.lb);
-    if (player) trackPlayback(player, entry);
+    const playerRoot = $('.vp', el.lb);
+    state.lb.player = playerRoot ? mountPlayer(playerRoot) : null;
+    if (state.lb.player) trackPlayback(state.lb.player.media, entry);
+    pokeChrome();
 
     if ((kind === 'text' || kind === 'code') && !isHtml(entry)) {
       const pre = el.lb.querySelector('.lb-text');
@@ -1315,11 +1695,13 @@
     el.lb.addEventListener('click', (event) => {
       if (event.target.closest('[data-lb="close"]')) return closeLightbox();
       if (event.target.closest('[data-lb="info"]')) return toggleInfo();
+      if (event.target.closest('[data-lb="fs"]')) return toggleFullscreen();
+      if (event.target.closest('.vp')) return;
       if (event.target.closest('[data-lb="prev"]')) return lbNav(-1);
       if (event.target.closest('[data-lb="next"]')) return lbNav(1);
       const restart = event.target.closest('[data-lb="restart"]');
       if (restart) {
-        const player = $('.lb-video, .lb-audio audio', el.lb);
+        const player = state.lb?.player?.media;
         const entry = state.lb?.list[state.lb.index];
         if (player) { player.currentTime = 0; player.play?.().catch(() => {}); }
         if (entry) clearPosition(entry);
@@ -1347,6 +1729,34 @@
       }
     });
 
+    const topbar = $('.topbar');
+    window.addEventListener('scroll', () => topbar.classList.toggle('scrolled', window.scrollY > 4), { passive: true });
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    el.lb.addEventListener('pointermove', (event) => {
+      if (event.pointerType === 'mouse') pokeChrome();
+      state.overChrome = Boolean(event.target.closest('.vp-controls, .lb-top, .lb-info'));
+    });
+    el.lb.addEventListener('pointerdown', (event) => {
+      if (event.pointerType === 'mouse' || !event.target.closest('.vp-media')) pokeChrome();
+    });
+
+    // swipe left/right anywhere on the stage moves to the next/previous file
+    let swipe = null;
+    el.lb.addEventListener('touchstart', (event) => {
+      const t = event.touches[0];
+      const blocked = event.touches.length > 1 || event.target.closest('.vp-controls, .lb-top, .lb-info, .lb-text, .lb-img.zoomed');
+      swipe = blocked ? null : { x: t.clientX, y: t.clientY, at: Date.now() };
+    }, { passive: true });
+    el.lb.addEventListener('touchend', (event) => {
+      if (!swipe || !state.lb) return;
+      const t = event.changedTouches[0];
+      const dx = t.clientX - swipe.x;
+      const dy = t.clientY - swipe.y;
+      if (Math.abs(dx) > 60 && Math.abs(dy) < 50 && Date.now() - swipe.at < 600) lbNav(dx < 0 ? 1 : -1);
+      swipe = null;
+    }, { passive: true });
+
     window.addEventListener('popstate', () => {
       if (state.ignorePop) { state.ignorePop = false; return; }
       if (state.closeModal) { state.closeModal(); return; }
@@ -1362,6 +1772,9 @@
       const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(event.target.tagName) || event.target.isContentEditable;
 
       if (event.key === 'Escape') {
+        // Esc that just left full screen must not also close the viewer
+        if (state.lb && (fullscreenElement() || Date.now() - (state.fsExitAt || 0) < 400)) return;
+        if (state.lb && state.pseudoFs) { toggleFullscreen(); return; }
         if (state.lb) { closeLightbox(); return; }
         if (state.closeModal) { state.closeModal(); return; }
         if (state.drawerOpen) { closeDrawer(); return; }
@@ -1371,6 +1784,20 @@
       }
 
       if (state.lb) {
+        pokeChrome();
+        const player = state.lb.player;
+        if (!typing && !event.ctrlKey && !event.metaKey && !event.altKey) {
+          if (event.key === 'f') { event.preventDefault(); toggleFullscreen(); return; }
+          if (player) {
+            if (event.key === ' ' || event.key === 'k') { event.preventDefault(); player.toggle(); return; }
+            if (event.key === 'j') { event.preventDefault(); player.seekBy(-10); return; }
+            if (event.key === 'l') { event.preventDefault(); player.seekBy(10); return; }
+            if (event.key === 'm') { event.preventDefault(); player.toggleMute(); return; }
+            if (/^[0-9]$/.test(event.key)) { event.preventDefault(); player.seekTo(Number(event.key) / 10); return; }
+          }
+          if (event.key === 'N') { event.preventDefault(); lbNav(1); return; }
+          if (event.key === 'P') { event.preventDefault(); lbNav(-1); return; }
+        }
         if (event.key === 'ArrowLeft') { event.preventDefault(); lbNav(-1); }
         if (event.key === 'ArrowRight') { event.preventDefault(); lbNav(1); }
         if (event.key === 'Enter') { event.preventDefault(); closeLightbox(); }
