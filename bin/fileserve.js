@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 
 import { createApp } from '../lib/server.js';
 import { checkForUpdate, REPO, REPO_URL } from '../lib/update.js';
+import { qrLines } from '../lib/qr.js';
 
 const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -36,6 +37,7 @@ ${c.bold('OPTIONS')}
   -o, --open          open the browser after start
   -a, --all           show hidden files and folders
       --no-thumbs     disable thumbnail generation
+      --no-qr         do not print the QR code for the network address
       --cors          send Access-Control-Allow-* headers
       --index         serve index.html when a folder has one
       --no-update-check  do not ask GitHub for a newer release
@@ -77,6 +79,7 @@ function parseArgs(argv) {
     open: false,
     all: false,
     thumbs: true,
+    qr: true,
     cors: false,
     index: false,
     closeTerminal: false,
@@ -133,6 +136,9 @@ function parseArgs(argv) {
         break;
       case '--no-thumbs':
         opts.thumbs = false;
+        break;
+      case '--no-qr':
+        opts.qr = false;
         break;
       case '--cors':
         opts.cors = true;
@@ -201,13 +207,16 @@ async function listenWithFallback(server, port, host) {
 }
 
 function lanAddresses(host) {
-  const all = [];
+  const real = [];
+  const virtual = []; // container and VM bridges: not reachable from a phone, so listed last
   const interfaces = os.networkInterfaces();
-  for (const list of Object.values(interfaces)) {
+  for (const [name, list] of Object.entries(interfaces)) {
     for (const item of list || []) {
-      if (item.family === 'IPv4' && !item.internal) all.push(item.address);
+      if (item.family !== 'IPv4' || item.internal) continue;
+      (/^(docker|br-|veth|virbr|vmnet|vboxnet|cni|flannel|podman|lxc|lxd)/.test(name) ? virtual : real).push(item.address);
     }
   }
+  const all = [...real, ...virtual];
   if (host === '0.0.0.0' || host === '::') return all;
   if (host === '127.0.0.1' || host === 'localhost') return [];
   return [host, ...all.filter((ip) => ip !== host)];
@@ -384,27 +393,57 @@ function main() {
       }
     })();
 
-    const lines = [];
-    const push = (key, value) => lines.push(`  ${c.dim(key.padEnd(9))} ${value}`);
+    // The banner is redrawn in place when the arrow keys pick another network
+    // address for the QR code, as long as nothing was printed below it since.
+    const shown = networks.slice(0, 6);
+    let pick = 0;
+    const showQr = opts.qr && shown.length > 0 && process.stdout.isTTY;
 
-    push('root', c.bold(tildeize(root)));
-    push('local', c.accent(localUrl));
-    for (const ip of networks.slice(0, 3)) push('network', c.accent(`http://${ip}:${port}`));
-    if (bound.fellBack) push('port', c.yellow(`${opts.port} was busy, using ${port}`));
-    push('thumbs', opts.thumbs ? (engine === 'unavailable' ? c.yellow('no engines found (ffmpeg / ImageMagick / poppler)') : c.green(engine)) : c.dim('off'));
-    push('mode', `${c.dim('read-only')} ${c.dim('· stop button on')}`);
-    if (opts.closeTerminal) {
-      push('on stop', c.yellow('clears and closes this terminal (web UI stop only)'));
-      if (terminalShell()) push('', c.dim('tip: start it with `exec` so the tab closes cleanly instead of showing "exited from signal"'));
+    const banner = () => {
+      const lines = [];
+      const push = (key, value) => lines.push(`  ${c.dim(key.padEnd(9))} ${value}`);
+
+      push('root', c.bold(tildeize(root)));
+      push('local', c.accent(localUrl));
+      shown.forEach((ip, i) => {
+        const url = `http://${ip}:${port}`;
+        if (!showQr || shown.length === 1) push('network', c.accent(url));
+        else if (i === pick) push('network', `${c.accent(url)} ${c.dim('◂ QR')}`);
+        else push('network', c.dim(url));
+      });
+      if (bound.fellBack) push('port', c.yellow(`${opts.port} was busy, using ${port}`));
+      push('thumbs', opts.thumbs ? (engine === 'unavailable' ? c.yellow('no engines found (ffmpeg / ImageMagick / poppler)') : c.green(engine)) : c.dim('off'));
+      push('mode', `${c.dim('read-only')} ${c.dim('· stop button on')}`);
+      if (opts.closeTerminal) {
+        push('on stop', c.yellow('clears and closes this terminal (web UI stop only)'));
+        if (terminalShell()) push('', c.dim('tip: start it with `exec` so the tab closes cleanly instead of showing "exited from signal"'));
+      }
+
+      const out = ['', `  ${c.bold('fileserve')} ${c.dim(VERSION)}`, `  ${c.dim('─'.repeat(58))}`, ...lines, `  ${c.dim('─'.repeat(58))}`];
+      if (showQr) {
+        const url = `http://${shown[pick]}:${port}`;
+        out.push('', ...qrLines(url, { color: tty }).map((l) => `  ${l}`));
+        out.push(`  ${c.dim('scan to open')} ${c.accent(url)}`);
+        if (shown.length > 1) out.push(`  ${c.dim(`↑ ↓ switch address (${pick + 1}/${shown.length})`)}`);
+        out.push('');
+      }
+      out.push(`  ${c.dim('Ctrl+C or the power button in the UI to stop')}`, '');
+      if (fileCount === 0) out.push(`  ${c.yellow('Heads up:')} the folder is empty. Drop files in ${tildeize(root)}.`, '');
+      return out;
+    };
+
+    let drawn = 0; // lines of the last banner, 0 once something else was printed
+    const draw = () => {
+      const out = banner();
+      const up = drawn ? `\x1b[${drawn}F\x1b[J` : '';
+      process.stdout.write(`${up}${out.join('\n')}\n`);
+      drawn = out.length;
+    };
+    draw();
+    for (const name of ['log', 'error', 'warn', 'info']) {
+      const original = console[name].bind(console);
+      console[name] = (...args) => { drawn = 0; original(...args); };
     }
-
-    console.log('');
-    console.log(`  ${c.bold('fileserve')} ${c.dim(VERSION)}`);
-    console.log(`  ${c.dim('─'.repeat(58))}`);
-    console.log(lines.join('\n'));
-    console.log(`  ${c.dim('─'.repeat(58))}`);
-    console.log(`  ${c.dim('Ctrl+C or the power button in the UI to stop')}`);
-    console.log('');
 
     if (opts.open) {
       const opener = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? 'start' : 'xdg-open';
@@ -431,17 +470,23 @@ function main() {
     // After `exec npx … -x`, a Ctrl+C signal would also hit npx/sh, and npx
     // re-raises it on exit, so the tab would close with "exited from signal".
     // Take the key ourselves instead: in raw mode Ctrl+C is just a byte.
+    // The arrow keys need raw mode too, which turns Ctrl+C into a plain byte as well.
     const top = opts.closeTerminal ? terminalTop() : null;
-    if (top && !top.shell && process.stdin.isTTY) {
+    const takeCtrlC = Boolean(top && !top.shell);
+    const arrows = showQr && shown.length > 1 && process.stdout.isTTY;
+    if ((takeCtrlC || arrows) && process.stdin.isTTY) {
       process.stdin.setRawMode(true);
       process.stdin.resume();
+      process.on('exit', () => { try { process.stdin.setRawMode(false); } catch { /* closed */ } });
       process.stdin.on('data', (buf) => {
-        if (buf.includes(0x03)) onSignal('SIGINT');
+        if (buf.includes(0x03)) { onSignal('SIGINT'); return; }
+        if (!arrows || app.stopping) return;
+        const key = buf.toString();
+        const step = /^\x1b[\[O][AD]$/.test(key) ? -1 : /^\x1b[\[O][BC]$/.test(key) ? 1 : 0;
+        if (!step) return;
+        pick = (pick + step + shown.length) % shown.length;
+        draw();
       });
-    }
-
-    if (fileCount === 0) {
-      console.log(`  ${c.yellow('Heads up:')} the folder is empty. Drop files in ${tildeize(root)}.\n`);
     }
 
     if (opts.updateCheck) {

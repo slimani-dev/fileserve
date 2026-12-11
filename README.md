@@ -46,7 +46,9 @@ one exists, the terminal prints the update command and the page shows an
 global install by running the same install command again. Turn the check off
 with `--no-update-check` or `FILESERVE_NO_UPDATE_CHECK=1`.
 
-fileserve prints a local and a network address. If port 8080 is busy it moves
+fileserve prints a local and a network address, with a QR code of the network
+address so a phone can open it straight away. With several network addresses,
+the arrow keys pick the one the QR code points to. If port 8080 is busy it moves
 to the next free one and tells you.
 
 ## Features
@@ -137,6 +139,7 @@ fileserve [directory] [options]
 -o, --open          open the browser after start
 -a, --all           show hidden files and folders
     --no-thumbs     disable thumbnail generation
+    --no-qr         do not print the QR code for the network address
     --cors          send Access-Control-Allow-* headers
     --index         serve index.html when a folder has one
     --no-update-check  do not ask GitHub for a newer release
@@ -227,6 +230,7 @@ lib/mime.js        extension -> MIME type and file kind
 lib/icons.js       freedesktop icon theme lookup
 lib/tools.js       PATH detection and child-process helper
 lib/update.js      GitHub release check (cached for a day)
+lib/qr.js          QR code encoder for the banner
 public/            the UI: index.html, style.css, app.js (no build step)
 ```
 

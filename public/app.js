@@ -338,6 +338,7 @@
       }
       return `${sep}<a class="crumb" href="${dirUrl(crumb.path)}" data-crumb="${esc(crumb.path)}" title="${esc(crumb.name)}">${esc(crumb.name)}</a>`;
     }).join('');
+    el.crumbs.scrollLeft = el.crumbs.scrollWidth;
 
     const pageName = state.path ? state.path.split('/').pop() : rootName;
     el.title.textContent = state.loading && !data ? 'Loading…' : pageName;

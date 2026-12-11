@@ -23,8 +23,6 @@
       <span class="brand-name">fileserve</span>
     </a>
 
-    <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
-
     <div class="tools">
       <label class="search" for="q">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="6.4"/><path d="m15.8 15.8 3.7 3.7"/></svg>
@@ -78,7 +76,8 @@
   <main class="main">
     <div class="head">
       <div class="head-text">
-        <h1 id="title">Files</h1>
+        <h1 id="title" class="sr-only">Files</h1>
+        <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
         <p id="subtitle" class="subtitle">Loading…</p>
       </div>
       <div class="head-actions" id="headActions"></div>
