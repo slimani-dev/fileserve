@@ -9,7 +9,7 @@
 <link rel="icon" href="/_app/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/_app/style.css">
 </head>
-<body>
+<body class="app-body">
 
 <div class="app" id="app">
   <header class="topbar">
@@ -30,35 +30,6 @@
         <kbd>/</kbd>
       </label>
 
-      <div class="tool-group" role="group" aria-label="Sorting">
-        <span class="select">
-          <select id="sort" aria-label="Sort by">
-            <option value="name">Name</option>
-            <option value="date">Modified</option>
-            <option value="size">Size</option>
-            <option value="type">Type</option>
-          </select>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m7 10 5 5 5-5"/></svg>
-        </span>
-        <button class="btn icon" id="dirBtn" title="Toggle sort direction" aria-label="Toggle sort direction">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>
-        </button>
-      </div>
-
-      <div class="seg" id="viewSeg" role="group" aria-label="View">
-        <button data-view="grid" title="Grid view" aria-label="Grid view">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>
-        </button>
-        <button data-view="list" title="List view" aria-label="List view">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
-        </button>
-      </div>
-
-      <button class="btn icon" id="filterBtn" title="Sort and filter" aria-label="Sort and filter" aria-controls="drawer" aria-expanded="false">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>
-        <span class="filter-count" id="filterCount" hidden></span>
-      </button>
-
       <button class="btn icon" id="refreshBtn" title="Refresh (r)" aria-label="Refresh">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5A8 8 0 1 0 18 17"/><path d="M20 4.5v6h-6"/></svg>
       </button>
@@ -70,22 +41,55 @@
       <button class="btn icon danger" id="stopBtn" title="Stop the server (hold to delete all files)" aria-label="Stop the server">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v8"/><path d="M6.1 6.8a8.2 8.2 0 1 0 11.8 0"/></svg>
       </button>
+
+      <button class="account" id="accountBtn" type="button" hidden aria-haspopup="menu" aria-label="Account">
+        <span id="accountInitial">?</span>
+      </button>
     </div>
   </header>
 
-  <main class="main">
-    <div class="head">
-      <div class="head-text">
-        <h1 id="title" class="sr-only">Files</h1>
-        <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
-        <p id="subtitle" class="subtitle">Loading…</p>
+  <div class="workspace" id="workspace">
+    <main class="main">
+      <div class="head">
+        <button class="new-btn" id="newBtn" type="button" hidden aria-haspopup="menu">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          <span>New</span>
+        </button>
+        <div class="head-text">
+          <h1 id="title" class="sr-only">Files</h1>
+          <nav class="crumbs" id="crumbs" aria-label="Breadcrumb"></nav>
+          <p id="subtitle" class="subtitle">Loading…</p>
+        </div>
+        <div class="head-actions">
+          <div class="seg" id="viewSeg" role="group" aria-label="View">
+            <button type="button" data-view="grid" title="Grid view" aria-label="Grid view" aria-pressed="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/></svg>
+            </button>
+            <button type="button" data-view="list" title="List view" aria-label="List view" aria-pressed="false">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+            </button>
+          </div>
+          <button class="btn icon" id="detailsBtn" type="button" title="Details (i)" aria-label="Toggle details" aria-pressed="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.3"/><path d="M12 7.7h.01"/></svg>
+          </button>
+        </div>
       </div>
-      <div class="head-actions" id="headActions"></div>
-    </div>
 
-    <div id="searchNotice" class="search-notice" hidden></div>
-    <div id="content" class="content" aria-live="polite"></div>
-  </main>
+      <div class="toolbar" id="toolbar">
+        <div class="chiprow" id="chipRow"></div>
+        <button class="sort-pill" id="sortPill" type="button" aria-haspopup="menu" aria-label="Sort and order">
+          <span class="sort-label" id="sortLabel">Name</span>
+          <span class="sort-arrow" id="sortArrow" aria-hidden="true"></span>
+        </button>
+        <div class="selbar" id="selBar" hidden></div>
+      </div>
+
+      <div id="searchNotice" class="search-notice" hidden></div>
+      <div id="content" class="content" aria-live="polite"></div>
+    </main>
+
+    <aside class="details" id="details" aria-label="Details" hidden></aside>
+  </div>
 
   <footer class="statusbar">
     <div class="status-left">
@@ -96,25 +100,30 @@
   </footer>
 </div>
 
-<div class="drawer-wrap" id="drawer" hidden>
-  <aside class="drawer" role="dialog" aria-modal="true" aria-label="Sort and filter">
-    <div class="drawer-head">
-      <strong>Sort &amp; filter</strong>
-      <button class="btn icon ghost" data-drawer="close" aria-label="Close">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></svg>
-      </button>
+<div class="sheet-scrim" id="sheetScrim" hidden></div>
+
+<input id="fileInput" type="file" multiple hidden>
+<input id="folderInput" type="file" webkitdirectory multiple hidden>
+
+<div class="dropzone" id="dropzone" hidden>
+  <div class="drop-card">
+    <div class="drop-ic">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M4 20h16"/></svg>
     </div>
-    <div class="drawer-body" id="drawerBody"></div>
-    <div class="drawer-foot">
-      <button class="btn ghost" data-drawer="reset">Reset</button>
-      <button class="btn primary" data-drawer="close">Show results</button>
-    </div>
-  </aside>
+    <h2>Drop files to upload</h2>
+    <p id="dropDest">to this folder</p>
+  </div>
 </div>
+
+<div class="mini" id="mini" role="region" tabindex="0" hidden aria-label="Mini player"></div>
+
+<div class="editor" id="editor" hidden aria-modal="true" role="dialog" aria-label="Text editor"></div>
 
 <div class="lightbox" id="lightbox" hidden aria-modal="true" role="dialog" aria-label="File preview"></div>
 
 <div class="modal-wrap" id="modal" hidden aria-modal="true" role="dialog"></div>
+
+<div class="upload-panel" id="uploads" hidden aria-live="polite"></div>
 
 <div class="toasts" id="toasts"></div>
 

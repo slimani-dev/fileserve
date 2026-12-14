@@ -1,6 +1,6 @@
 {
   "name": "fileserve",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "description": "Zero-dependency terminal file server with a gallery UI, generated thumbnails and system file icons.",
   "keywords": [
     "http-server",
@@ -27,11 +27,14 @@
     "bin",
     "lib",
     "public",
+    "docs/service.md",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "docs/from-filebrowser.md"
   ],
   "scripts": {
-    "start": "node bin/fileserve.js"
+    "start": "node bin/fileserve.js",
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18"

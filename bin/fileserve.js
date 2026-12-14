@@ -2,10 +2,40 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { createApp } from '../lib/server.js';
+import {
+  applyEnv,
+  configPath,
+  defaultConfig,
+  FEATURE_NAMES,
+  loadConfig,
+  redactConfig,
+  resolveBrandingPaths,
+  saveConfig,
+} from '../lib/config.js';
+import {
+  EDIT_FEATURES,
+  FEATURE_LABELS,
+  FEATURE_ORDER,
+  WRITE_FEATURES,
+  expandHome,
+  isLoopbackHost,
+  tildeize,
+} from '../lib/cli-labels.js';
+import { runWizard } from '../lib/cli-wizard.js';
+import { readSecret } from '../lib/cli-prompt.js';
+import {
+  generateUnit,
+  installUnit,
+  nextCommands,
+  servicePaths,
+  userUnitPath,
+} from '../lib/cli-service.js';
+import { hashPassword } from '../lib/auth.js';
 import { checkForUpdate, REPO, REPO_URL } from '../lib/update.js';
 import { qrLines } from '../lib/qr.js';
 
@@ -30,6 +60,17 @@ ${c.bold('fileserve')} ${c.dim(VERSION)} — serve a folder with a gallery UI in
 
 ${c.bold('USAGE')}
   fileserve [directory] [options]
+  fileserve config [--show | --path] [--config <file>]
+  fileserve hash-password
+  fileserve service [--install [--force]] [--config <file>]
+
+${c.bold('COMMANDS')}
+  config              edit settings in a terminal (interactive)
+  config --show       print the effective settings, secrets redacted
+  config --path       print the config file path
+  hash-password       prompt twice and print a scrypt hash
+  service             print a systemd --user unit
+  service --install   write it to ~/.config/systemd/user/fileserve.service
 
 ${c.bold('OPTIONS')}
   -p, --port <port>   port to listen on (default 8080, 0 = random)
@@ -40,6 +81,10 @@ ${c.bold('OPTIONS')}
       --no-qr         do not print the QR code for the network address
       --cors          send Access-Control-Allow-* headers
       --index         serve index.html when a folder has one
+      --config <file> config file (default ~/.config/fileserve/config.json)
+      --edit          allow uploading and editing (upload, new folder, rename, copy, move, delete, edit files)
+      --allow <list>  switch features on: upload, mkdir, rename, copy, move, delete, edit, share, stop, wipe
+      --deny <list>   switch features off (same names)
       --no-update-check  do not ask GitHub for a newer release
   -x, --close-terminal  when stopped from the web UI, clear and close this terminal
   -v, --verbose       log page and file requests
@@ -47,11 +92,21 @@ ${c.bold('OPTIONS')}
   -V, --version       print version
   -h, --help          show this help
 
+${c.bold('ENVIRONMENT')}
+  FILESERVE_PORT, FILESERVE_HOST, FILESERVE_PUBLIC_URL
+  FILESERVE_USERNAME, FILESERVE_PASSWORD_HASH, FILESERVE_SECRET
+  FILESERVE_ALLOW=upload,share   FILESERVE_NO_UPDATE_CHECK=1
+  Precedence: defaults < config file < environment < CLI flags.
+
 ${c.bold('EXAMPLES')}
   fileserve                      serve the current folder on :8080
   fileserve ~/Downloads -p 9000  serve Downloads on :9000
   fileserve media -o             open the browser
   fileserve . --no-thumbs -a     no thumbnails, include dotfiles
+  fileserve ~/Pictures --edit    browse and edit (read-write)
+  fileserve . --allow upload,delete
+  fileserve config               edit settings in a terminal
+  fileserve service --install    run it as a systemd user service
 
 ${c.dim('Stop with Ctrl+C, or the power button in the web UI.')}
 ${c.dim(REPO_URL)}
@@ -67,11 +122,6 @@ function fmtBytes(bytes) {
   return `${value.toFixed(digits).replace(/\.0+$/, '')} ${units[i]}`;
 }
 
-function tildeize(target) {
-  const home = os.homedir();
-  return target.startsWith(home) ? `~${target.slice(home.length)}` : target;
-}
-
 function parseArgs(argv) {
   const opts = {
     port: 8080,
@@ -85,7 +135,10 @@ function parseArgs(argv) {
     closeTerminal: false,
     updateCheck: !process.env.FILESERVE_NO_UPDATE_CHECK,
     verbose: 0,
+    config: null,
+    featureOps: [],
   };
+  const given = new Set();
   let dir = null;
   let help = false;
   let version = false;
@@ -94,6 +147,23 @@ function parseArgs(argv) {
     const next = argv[i + 1];
     if (next === undefined || next.startsWith('-')) throw new Error(`${flag} needs a value`);
     return next;
+  };
+
+  const valueFor = (flag, i, arg, eq) => {
+    const value = arg.includes('=') ? arg.slice(eq + 1) : need(flag, i);
+    if (!arg.includes('=')) i += 1;
+    return { value, next: i };
+  };
+
+  const featureList = (flag, value) => {
+    const names = value.split(',').map((name) => name.trim()).filter(Boolean);
+    if (!names.length) throw new Error(`${flag} needs at least one feature name`);
+    for (const name of names) {
+      if (!FEATURE_NAMES.includes(name)) {
+        throw new Error(`Unknown feature "${name}" for ${flag} (choose from ${FEATURE_NAMES.join(', ')})`);
+      }
+    }
+    return names;
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -112,18 +182,20 @@ function parseArgs(argv) {
         break;
       case '-p':
       case '--port': {
-        const value = arg.includes('=') ? arg.slice(eq + 1) : need('--port', i);
-        if (!arg.includes('=')) i += 1;
+        const { value, next } = valueFor('--port', i, arg, eq);
+        i = next;
         const port = Number(value);
         if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('Port must be 0-65535');
         opts.port = port;
+        given.add('port');
         break;
       }
       case '-H':
       case '--host': {
-        const value = arg.includes('=') ? arg.slice(eq + 1) : need('--host', i);
-        if (!arg.includes('=')) i += 1;
+        const { value, next } = valueFor('--host', i, arg, eq);
+        i = next;
         opts.host = value;
+        given.add('host');
         break;
       }
       case '-o':
@@ -133,12 +205,15 @@ function parseArgs(argv) {
       case '-a':
       case '--all':
         opts.all = true;
+        given.add('all');
         break;
       case '--no-thumbs':
         opts.thumbs = false;
+        given.add('thumbs');
         break;
       case '--no-qr':
         opts.qr = false;
+        given.add('qr');
         break;
       case '--cors':
         opts.cors = true;
@@ -153,6 +228,23 @@ function parseArgs(argv) {
       case '--index':
         opts.index = true;
         break;
+      case '--config': {
+        const { value, next } = valueFor('--config', i, arg, eq);
+        i = next;
+        opts.config = value;
+        break;
+      }
+      case '--edit':
+        opts.featureOps.push({ edit: true });
+        break;
+      case '--allow':
+      case '--deny': {
+        const { value, next } = valueFor(flag, i, arg, eq);
+        i = next;
+        const names = featureList(flag, value);
+        opts.featureOps.push(flag === '--allow' ? { allow: names } : { deny: names });
+        break;
+      }
       case '-v':
       case '--verbose':
         opts.verbose = Math.max(opts.verbose, 1);
@@ -171,7 +263,7 @@ function parseArgs(argv) {
     }
   }
 
-  return { opts, dir, help, version };
+  return { opts, dir, help, version, given };
 }
 
 function listenOn(server, port, host) {
@@ -306,17 +398,250 @@ function statusColor(status) {
 
 let keepTerminal = false;
 
-function main() {
+// ---------- fileserve config / hash-password / service ----------
+
+const CONFIG_HELP = `
+${c.bold('fileserve config')} — edit settings in a terminal.
+
+  fileserve config [--config <file>]          interactive editor
+  fileserve config --show [--config <file>]   print the effective settings (secrets hidden)
+  fileserve config --path [--config <file>]   print the config file path
+
+The editor writes the file with mode 0600. When you set a password the session
+secret is rotated too, so existing logins are signed out.
+`;
+
+const SERVICE_HELP = `
+${c.bold('fileserve service')} — run fileserve as a systemd user service.
+
+  fileserve service [--config <file>]            print the unit to stdout
+  fileserve service --install [--force]          write ~/.config/systemd/user/fileserve.service
+
+Nothing is started here: the command never calls sudo or systemctl. It prints the
+commands to run next.
+`;
+
+function commandError(message) {
+  throw new Error(message);
+}
+
+function parseCommand(argv, { name, booleans = [], values = [] }) {
+  const out = {};
+  for (const flag of booleans) out[flag] = false;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg === '-h' || arg === '--help') { out.help = true; continue; }
+    let matched = false;
+    for (const flag of booleans) {
+      if (arg === `--${flag}`) { out[flag] = true; matched = true; break; }
+    }
+    if (matched) continue;
+    for (const flag of values) {
+      if (arg === `--${flag}`) {
+        const value = argv[i + 1];
+        if (value === undefined || value.startsWith('-')) commandError(`--${flag} needs a value`);
+        out[flag] = value;
+        i += 1;
+        matched = true;
+        break;
+      }
+      if (arg.startsWith(`--${flag}=`)) {
+        out[flag] = arg.slice(flag.length + 3);
+        matched = true;
+        break;
+      }
+    }
+    if (matched) continue;
+    throw new Error(`Unknown option for ${name}: ${arg}`);
+  }
+  return out;
+}
+
+function resolveConfigArg(value) {
+  return value ? path.resolve(expandHome(value)) : configPath();
+}
+
+function loadForConfig(file) {
+  try {
+    return loadConfig(file);
+  } catch (err) {
+    console.error(`${c.red('✖')} ${err.message}`);
+    process.exit(1);
+  }
+}
+
+async function runConfigCommand(argv) {
+  let args;
+  try {
+    args = parseCommand(argv, { name: 'config', booleans: ['show', 'path'], values: ['config'] });
+  } catch (err) {
+    console.error(`${c.red('✖')} ${err.message}\n`);
+    console.log(CONFIG_HELP);
+    process.exit(1);
+  }
+  if (args.help) {
+    console.log(CONFIG_HELP);
+    return;
+  }
+
+  const file = resolveConfigArg(args.config);
+  if (args.path) {
+    console.log(file);
+    return;
+  }
+
+  const fileConfig = loadForConfig(file);
+
+  if (args.show) {
+    let effective;
+    try { effective = applyEnv(fileConfig); }
+    catch (err) { console.error(`${c.red('✖')} ${err.message}`); process.exit(1); }
+    console.log(JSON.stringify(redactConfig(effective), null, 2));
+    return;
+  }
+
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.error(`${c.red('✖')} fileserve config needs an interactive terminal.`);
+    console.error(`  Print the current settings:  ${c.bold('fileserve config --show')}`);
+    console.error(`  Or edit this file directly: ${file}`);
+    process.exit(1);
+  }
+
+  let state;
+  try {
+    state = await runWizard(fileConfig, { configFile: file });
+  } catch (err) {
+    if (err.code === 'FILESERVE_ABORT') {
+      console.log('cancelled — nothing saved');
+      process.exit(130);
+    }
+    console.error(`${c.red('✖')} ${err.message}`);
+    process.exit(1);
+  }
+
+  if (state.aborted) {
+    console.log('cancelled — nothing saved');
+    process.exit(130);
+  }
+  if (state.saveRequested) console.log(`${c.green('✓')} saved ${tildeize(state.saved || file)}`);
+  else console.log('closed without saving');
+}
+
+async function runHashPassword(argv) {
+  let args;
+  try {
+    args = parseCommand(argv, { name: 'hash-password' });
+  } catch (err) {
+    console.error(`${c.red('✖')} ${err.message}`);
+    process.exit(1);
+  }
+  if (args.help) {
+    console.log('Usage: fileserve hash-password\n\nPrompts twice and prints a scrypt hash on stdout.');
+    return;
+  }
+  if (!process.stdin.isTTY || !process.stderr.isTTY) {
+    console.error(`${c.red('✖')} hash-password needs a terminal to type the password.`);
+    process.exit(1);
+  }
+
+  let first;
+  let second;
+  try {
+    first = await readSecret('Password: ', { output: process.stderr });
+    if (Array.from(first).length < 8) {
+      console.error(`${c.red('✖')} Use at least 8 characters`);
+      process.exit(1);
+    }
+    second = await readSecret('Repeat password: ', { output: process.stderr });
+  } catch (err) {
+    if (err.code === 'FILESERVE_ABORT') {
+      console.error('cancelled');
+      process.exit(130);
+    }
+    console.error(`${c.red('✖')} ${err.message}`);
+    process.exit(1);
+  }
+
+  if (first !== second) {
+    console.error(`${c.red('✖')} Passwords did not match`);
+    process.exit(1);
+  }
+
+  console.log(await hashPassword(first));
+}
+
+async function runServiceCommand(argv) {
+  let args;
+  try {
+    args = parseCommand(argv, {
+      name: 'service',
+      booleans: ['install', 'force'],
+      values: ['config'],
+    });
+  } catch (err) {
+    console.error(`${c.red('✖')} ${err.message}\n`);
+    console.log(SERVICE_HELP);
+    process.exit(1);
+  }
+  if (args.help) {
+    console.log(SERVICE_HELP);
+    return;
+  }
+
+  const file = resolveConfigArg(args.config);
+  const fileConfig = loadForConfig(file);
+  let config;
+  try { config = applyEnv(fileConfig); }
+  catch (err) { console.error(`${c.red('✖')} ${err.message}`); process.exit(1); }
+
+  let unit;
+  let paths;
+  try {
+    unit = generateUnit({ config, configFile: file, version: VERSION });
+    paths = servicePaths(config, file);
+  } catch (err) {
+    console.error(`${c.red('✖')} ${err.message}`);
+    process.exit(1);
+  }
+
+  if (!args.install) {
+    console.log(unit);
+    return;
+  }
+
+  const target = userUnitPath();
+  try {
+    installUnit(unit, {
+      target,
+      force: args.force,
+      dirs: [paths.configDir, paths.dataDir, paths.cacheDir],
+    });
+  } catch (err) {
+    console.error(`${c.red('✖')} ${err.message}`);
+    process.exit(1);
+  }
+
+  console.log(`${c.green('✓')} installed ${tildeize(target)}`);
+  console.log('');
+  console.log(nextCommands(target));
+}
+
+async function main() {
+  const argv = process.argv.slice(2);
+  if (argv[0] === 'config') return runConfigCommand(argv.slice(1));
+  if (argv[0] === 'hash-password') return runHashPassword(argv.slice(1));
+  if (argv[0] === 'service') return runServiceCommand(argv.slice(1));
+
   let parsed;
   try {
-    parsed = parseArgs(process.argv.slice(2));
+    parsed = parseArgs(argv);
   } catch (err) {
     console.error(`${c.red('✖')} ${err.message}\n`);
     console.log(HELP);
     process.exit(1);
   }
 
-  const { opts, dir, help, version } = parsed;
+  const { opts, dir, help, version, given } = parsed;
 
   if (version) {
     console.log(VERSION);
@@ -327,7 +652,47 @@ function main() {
     return;
   }
 
-  const target = path.resolve(dir || process.cwd());
+  // Precedence: defaults < config file < environment < CLI flags.
+  const configFile = opts.config ? path.resolve(expandHome(opts.config)) : configPath();
+  let config;
+  try {
+    config = applyEnv(loadConfig(configFile));
+  } catch (err) {
+    console.error(`${c.red('✖')} ${err.message}`);
+    process.exit(1);
+  }
+
+  const features = { ...defaultConfig().features, ...config.features };
+  for (const op of opts.featureOps) {
+    if (op.edit) for (const name of EDIT_FEATURES) features[name] = true;
+    if (op.allow) for (const name of op.allow) features[name] = true;
+    if (op.deny) for (const name of op.deny) features[name] = false;
+  }
+
+  const port = given.has('port') ? opts.port : config.port;
+  const host = given.has('host') ? opts.host : config.host;
+  const showAll = given.has('all') ? opts.all : config.all;
+  const useThumbs = given.has('thumbs') ? opts.thumbs : config.thumbs;
+  const useQr = given.has('qr') ? opts.qr : config.qr;
+
+  // Sessions need a secret. Generate one once and store it (0600) next to the
+  // other settings; if the file cannot be written, warn and stay in memory.
+  const auth = { ...config.auth };
+  if (auth.passwordHash && !auth.secret) {
+    const secret = crypto.randomBytes(32).toString('base64url');
+    try {
+      const persisted = fs.existsSync(configFile) ? loadConfig(configFile) : defaultConfig();
+      persisted.auth = { ...persisted.auth, secret };
+      saveConfig(configFile, persisted);
+      auth.secret = secret;
+    } catch (err) {
+      auth.secret = secret;
+      console.log(`${c.yellow('!')} could not save the session secret to ${tildeize(configFile)}: ${err.message}`);
+      console.log(`  ${c.dim('sessions will be logged out when fileserve restarts')}`);
+    }
+  }
+
+  const target = path.resolve(expandHome(dir || config.root || process.cwd()));
   let root;
   try {
     root = fs.realpathSync(target);
@@ -338,15 +703,24 @@ function main() {
   }
 
   let update = null;
+  const branding = resolveBrandingPaths(config, configFile);
   const app = createApp({
     root,
     repoUrl: REPO_URL,
     getUpdate: () => (update && update.newer ? { latest: update.latest, url: update.url } : null),
-    all: opts.all,
-    thumbs: opts.thumbs,
+    all: showAll,
+    thumbs: useThumbs,
     cors: opts.cors,
     index: opts.index,
     version: VERSION,
+    features,
+    auth,
+    trustProxy: config.trustProxy,
+    publicUrl: config.publicUrl,
+    maxUpload: config.maxUpload,
+    shares: config.shares,
+    branding,
+    onWarn: (message) => console.log(`${c.yellow('!')} ${message}`),
     // quiet by default; -v = pages and files, -vv = everything
     onLog: !opts.verbose ? null : (entry) => {
       if (entry.url === '/favicon.ico') return;
@@ -375,19 +749,20 @@ function main() {
   (async () => {
     let bound;
     try {
-      bound = await listenWithFallback(app.server, opts.port, opts.host);
+      bound = await listenWithFallback(app.server, port, host);
     } catch (err) {
       console.error(`${c.red('✖')} Could not listen: ${err.message}`);
       process.exit(1);
     }
 
-    const port = bound.port;
-    const localUrl = `http://localhost:${port}`;
-    const networks = lanAddresses(opts.host);
+    const boundPort = bound.port;
+    const localUrl = `http://localhost:${boundPort}`;
+    const publicUrl = config.publicUrl ? config.publicUrl.replace(/\/+$/, '') : null;
+    const networks = lanAddresses(host);
     const engine = app.thumbs.engineLabel();
     const fileCount = (() => {
       try {
-        return fs.readdirSync(root).filter((n) => opts.all || !n.startsWith('.')).length;
+        return fs.readdirSync(root).filter((n) => showAll || !n.startsWith('.')).length;
       } catch {
         return 0;
       }
@@ -397,23 +772,60 @@ function main() {
     // address for the QR code, as long as nothing was printed below it since.
     const shown = networks.slice(0, 6);
     let pick = 0;
-    const showQr = opts.qr && shown.length > 0 && process.stdout.isTTY;
+    // The QR picker is a list of URLs: publicUrl first, then the network IPs.
+    const qrUrls = [];
+    if (publicUrl) qrUrls.push(publicUrl);
+    for (const ip of shown) qrUrls.push(`http://${ip}:${boundPort}`);
+    const showQr = useQr && qrUrls.length > 0 && process.stdout.isTTY;
+    const passwordAuth = Boolean(auth.passwordHash);
+    const proxyAuth = Boolean(auth.proxyHeader && config.trustProxy);
+    const authOn = passwordAuth || proxyAuth;
+    const authLabel = [
+      passwordAuth ? (auth.username ? 'user + password' : 'password') : null,
+      proxyAuth ? `proxy (${auth.proxyHeader})` : null,
+    ].filter(Boolean).join(' + ');
+    const writeOn = WRITE_FEATURES.some((name) => features[name]);
+    const enabledFeatures = FEATURE_ORDER.filter((name) => features[name]).map((name) => FEATURE_LABELS[name]);
+    const modeParts = writeOn
+      ? enabledFeatures
+      : ['read-only', ...FEATURE_ORDER
+        .filter((name) => !WRITE_FEATURES.includes(name) && features[name])
+        .map((name) => FEATURE_LABELS[name])];
 
     const banner = () => {
       const lines = [];
       const push = (key, value) => lines.push(`  ${c.dim(key.padEnd(9))} ${value}`);
 
+      // Accent the URL the QR code points to, with a marker when there is a
+      // choice; without the QR code every URL is accented like before.
+      const qrUrlLine = (index, url) => {
+        if (!showQr) return c.accent(url);
+        if (qrUrls.length === 1) return c.accent(url);
+        return index === pick ? `${c.accent(url)} ${c.dim('◂ QR')}` : c.dim(url);
+      };
+
+      if (branding.name) push('brand', c.bold(branding.name));
       push('root', c.bold(tildeize(root)));
       push('local', c.accent(localUrl));
+      if (publicUrl) push('public', qrUrlLine(0, publicUrl));
       shown.forEach((ip, i) => {
-        const url = `http://${ip}:${port}`;
-        if (!showQr || shown.length === 1) push('network', c.accent(url));
-        else if (i === pick) push('network', `${c.accent(url)} ${c.dim('◂ QR')}`);
-        else push('network', c.dim(url));
+        push('network', qrUrlLine((publicUrl ? 1 : 0) + i, `http://${ip}:${boundPort}`));
       });
-      if (bound.fellBack) push('port', c.yellow(`${opts.port} was busy, using ${port}`));
-      push('thumbs', opts.thumbs ? (engine === 'unavailable' ? c.yellow('no engines found (ffmpeg / ImageMagick / poppler)') : c.green(engine)) : c.dim('off'));
-      push('mode', `${c.dim('read-only')} ${c.dim('· stop button on')}`);
+      if (bound.fellBack) push('port', c.yellow(`${port} was busy, using ${boundPort}`));
+      push('thumbs', useThumbs ? (engine === 'unavailable' ? c.yellow('no engines found (ffmpeg / ImageMagick / poppler)') : c.green(engine)) : c.dim('off'));
+      push('mode', writeOn ? c.green(modeParts.join(' · ')) : c.dim(modeParts.join(' · ')));
+      push('auth', authOn ? c.green(authLabel) : (writeOn ? c.yellow('off') : c.dim('off')));
+      if (features.share) {
+        const storeFile = app.shareStore?.file;
+        const storeText = app.shareStoreKind === 'sqlite'
+          ? `sqlite${storeFile ? ` ${tildeize(storeFile)}` : ''}`
+          : 'memory (gone on restart)';
+        push('shares', app.shareStoreKind === 'sqlite' ? c.green(storeText) : c.dim(storeText));
+      }
+      if (writeOn && !authOn && !isLoopbackHost(host)) {
+        push('warning', `${c.yellow('!')} ${c.yellow('anyone on the network can change files')}`);
+        push('', c.dim('set a password with `fileserve config`, or bind with -H 127.0.0.1'));
+      }
       if (opts.closeTerminal) {
         push('on stop', c.yellow('clears and closes this terminal (web UI stop only)'));
         if (terminalShell()) push('', c.dim('tip: start it with `exec` so the tab closes cleanly instead of showing "exited from signal"'));
@@ -421,10 +833,10 @@ function main() {
 
       const out = ['', `  ${c.bold('fileserve')} ${c.dim(VERSION)}`, `  ${c.dim('─'.repeat(58))}`, ...lines, `  ${c.dim('─'.repeat(58))}`];
       if (showQr) {
-        const url = `http://${shown[pick]}:${port}`;
+        const url = qrUrls[pick];
         out.push('', ...qrLines(url, { color: tty }).map((l) => `  ${l}`));
         out.push(`  ${c.dim('scan to open')} ${c.accent(url)}`);
-        if (shown.length > 1) out.push(`  ${c.dim(`↑ ↓ switch address (${pick + 1}/${shown.length})`)}`);
+        if (qrUrls.length > 1) out.push(`  ${c.dim(`↑ ↓ switch address (${pick + 1}/${qrUrls.length})`)}`);
         out.push('');
       }
       out.push(`  ${c.dim('Ctrl+C or the power button in the UI to stop')}`, '');
@@ -439,6 +851,9 @@ function main() {
       process.stdout.write(`${up}${out.join('\n')}\n`);
       drawn = out.length;
     };
+    // Wait for the share store so the banner can name the active one (and any
+    // sqlite fallback warning is printed before the banner).
+    await app.ready;
     draw();
     for (const name of ['log', 'error', 'warn', 'info']) {
       const original = console[name].bind(console);
@@ -473,7 +888,7 @@ function main() {
     // The arrow keys need raw mode too, which turns Ctrl+C into a plain byte as well.
     const top = opts.closeTerminal ? terminalTop() : null;
     const takeCtrlC = Boolean(top && !top.shell);
-    const arrows = showQr && shown.length > 1 && process.stdout.isTTY;
+    const arrows = showQr && qrUrls.length > 1 && process.stdout.isTTY;
     if ((takeCtrlC || arrows) && process.stdin.isTTY) {
       process.stdin.setRawMode(true);
       process.stdin.resume();
@@ -484,7 +899,7 @@ function main() {
         const key = buf.toString();
         const step = /^\x1b[\[O][AD]$/.test(key) ? -1 : /^\x1b[\[O][BC]$/.test(key) ? 1 : 0;
         if (!step) return;
-        pick = (pick + step + shown.length) % shown.length;
+        pick = (pick + step + qrUrls.length) % qrUrls.length;
         draw();
       });
     }
@@ -500,4 +915,7 @@ function main() {
   })();
 }
 
-main();
+main().catch((err) => {
+  console.error(`${c.red('✖')} ${err.message}`);
+  process.exit(1);
+});
