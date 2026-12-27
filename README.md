@@ -6,7 +6,7 @@
 One command, zero dependencies, thumbnails for everything.
 
 ```bash
-npx github:slimani-dev/fileserve ~/Pictures
+npx @slimani-dev/fileserve ~/Pictures
 ```
 
 ![fileserve grid view](docs/desktop-photos.webp)
@@ -30,11 +30,11 @@ shuts the server down from the page.
 
 ```bash
 # run without installing
-npx github:slimani-dev/fileserve [folder] [options]
-pnpm dlx github:slimani-dev/fileserve [folder] [options]
+npx @slimani-dev/fileserve [folder] [options]
+pnpm dlx @slimani-dev/fileserve [folder] [options]
 
 # or install the `fileserve` command globally
-npm i -g github:slimani-dev/fileserve      # or: pnpm add -g github:slimani-dev/fileserve
+npm i -g @slimani-dev/fileserve      # or: pnpm add -g @slimani-dev/fileserve
 fileserve ~/Downloads -o
 ```
 
@@ -343,7 +343,7 @@ it: under `exec` you get a fresh shell in the same tab.
 For a clean close, start it with `exec` so fileserve replaces the shell:
 
 ```bash
-exec npx github:slimani-dev/fileserve ~/Pictures -x
+exec npx @slimani-dev/fileserve ~/Pictures -x
 ```
 
 Without `exec`, fileserve ends the shell that owns the terminal instead. Most

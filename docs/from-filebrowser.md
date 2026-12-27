@@ -57,7 +57,7 @@ services:
   fileserve:
     image: node:22-bookworm-slim
     command: >
-      npx --yes github:slimani-dev/fileserve /srv
+      npx --yes @slimani-dev/fileserve /srv
       --config /config/config.json
     environment:
       - FILESERVE_NO_UPDATE_CHECK=1

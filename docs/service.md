@@ -7,10 +7,10 @@ folder you chose without widening permissions.
 The commands below assume a global install:
 
 ```bash
-npm i -g github:slimani-dev/fileserve
+npm i -g @slimani-dev/fileserve
 ```
 
-(`pnpm add -g github:slimani-dev/fileserve` and `npx` work too as long as the
+(`pnpm add -g @slimani-dev/fileserve` and `npx` work too as long as the
 command is on your `PATH`.)
 
 ## 1. Configure it first
@@ -116,7 +116,7 @@ checks are disabled by the unit's `FILESERVE_NO_UPDATE_CHECK=1`.
 ## 6. Restart after an update
 
 ```bash
-npm i -g github:slimani-dev/fileserve
+npm i -g @slimani-dev/fileserve
 systemctl --user restart fileserve
 ```
 

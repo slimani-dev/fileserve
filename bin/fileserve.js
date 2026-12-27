@@ -36,7 +36,7 @@ import {
   userUnitPath,
 } from '../lib/cli-service.js';
 import { hashPassword } from '../lib/auth.js';
-import { checkForUpdate, REPO, REPO_URL } from '../lib/update.js';
+import { checkForUpdate, PACKAGE, REPO_URL } from '../lib/update.js';
 import { qrLines } from '../lib/qr.js';
 
 const VERSION = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -909,7 +909,7 @@ async function main() {
         update = result;
         if (!result?.newer || app.stopping) return;
         console.log(`  ${c.yellow('update available')} ${c.dim(VERSION)} → ${c.green(result.latest)}  ${c.dim(result.url)}`);
-        console.log(`  ${c.dim('npm i -g github:' + REPO + '   ·   or: npx --yes github:' + REPO + '#main')}\n`);
+        console.log(`  ${c.dim('npm i -g ' + PACKAGE + '@latest   ·   or: npx --yes ' + PACKAGE + '@latest')}\n`);
       });
     }
   })();
